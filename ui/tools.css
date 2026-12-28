@@ -1,0 +1,79 @@
+.headerTools,.backup,.setting,#filters,#filters label,#chart>div{display:flex;align-items:center}
+.headerTools{margin-left:auto;gap:12px}
+.headerTools .quiet{margin:0;padding:0 8px}
+#settings.update:after{content:"";width:7px;height:7px;background:#12ac80;border-radius:50%}
+#pauseBtn{margin-left:9px;color:#dcf5ec;border-color:#ffffff45;background:#ffffff0c;height:39px}
+#pauseBtn:hover{background:#ffffff21}
+#filters{flex:none;gap:15px;padding:0 22px 12px;font-size:12px;color:#526363}
+#filters select{margin:0;width:auto;min-width:126px;height:29px;font-size:12px}
+#filters label{gap:5px;white-space:nowrap;cursor:pointer}
+#filters input,.setting input{accent-color:#07805d;cursor:pointer;width:16px;height:16px;margin:0}
+#compared{margin-left:auto;font:12px "Segoe UI",sans-serif;white-space:nowrap}
+#options,#statistics{width:455px}
+.setting{min-height:48px;border-bottom:1px solid var(--line);justify-content:space-between;gap:10px;font-size:13px}
+.setting select{height:32px;width:125px;margin:0}
+.setting button{font-size:12px;height:30px}
+#options h3{margin-top:18px}
+.backup{gap:9px}
+.backup button{flex:1}
+#optionsMsg:empty,#recordNote:empty,#testResult:empty,#validation:empty{display:none}
+#optionsMsg,#recordNote{font-size:13px;color:var(--green);margin:12px 0 0}
+#pauseDialog{min-width:340px}
+#totals{font-size:15px;font-weight:600;color:var(--green);margin:18px 0 12px}
+#chart{max-height:45vh;overflow:auto;font-size:13px;color:var(--sub)}
+#chart>div{min-height:50px;gap:10px;border-bottom:1px solid var(--line)}
+#chart progress{width:24%;flex:none;margin-left:auto;accent-color:#148561;height:9px}
+#chart strong{min-width:28px;text-align:right}
+#importDetail{font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:125px;overflow:auto;user-select:text}
+#importDetail div{padding:6px;border-bottom:1px solid var(--line)}
+#record{background:#e7f9f0;color:#11694e;width:100%;border:1px dashed #68ba9b}
+#testResult{border-radius:8px;font-weight:600;background:#edf3f6;padding:10px;color:#506070;font-size:13px}
+#testResult.hit{background:#dcf9ea;color:#0b7754}
+#custom{width:430px}
+#custom .buttons{flex-wrap:wrap}
+#options .buttons button:last-child{background:var(--green);color:white}
+:lang(en) #profile{width:clamp(125px,18vw,260px)}
+:lang(en) .modes button{padding-inline:11px}
+:lang(en) .escape{margin-left:14px}
+:lang(en) #globalTip{white-space:normal}
+.scope #editor{flex:1}
+#profile{flex-shrink:1;min-width:60px}
+#summary{max-width:55%}
+@media(max-width:850px){
+  .subtitle,#editor label{display:none}
+  .headerTools{gap:3px}
+  .scope .modes button{padding-inline:10px}
+  #filters{gap:9px;padding-inline:16px}
+  .escape{margin-left:12px}
+  .active .hero:after{background-size:auto 72%;background-position:right -14px center}
+  .active .escape{font-size:0;gap:1px}
+  #summary{max-width:61%}
+  :lang(en) .toolbar button{padding-inline:7px}
+  :lang(en) nav{gap:9px}
+}
+@media(max-height:660px){
+  #filters{padding-bottom:5px}
+  .tools{margin-block:6px}
+}
+:root.dark{color-scheme:dark;--line:#2c3b3d;--green:#74e4bb;--sub:#a4b9b9;background:#101718;color:#e2eded}
+.dark header,.dark dialog,.dark .panel{background:#192325;border-color:#2c393a}
+.dark .hero{box-shadow:inset 0 0 0 1px #31514b}
+.dark button,.dark select,.dark #gameName,.dark #running,.dark .check{background:#243134;color:#d6e4e4;border-color:#435354}
+.dark .quiet,.dark nav button{color:#b9caca;background:transparent}
+.dark button:hover{background:#304144}
+.dark #add,.dark #save,.dark #options .buttons button:last-child{background:#71dfb6;color:#142725}
+.dark #newGame,.dark #gameDialog .quiet,.dark nav button[aria-pressed=true]{color:#83e7bf}
+.dark .search,.dark .columns,.dark #paths,.dark .modes,.dark small,.dark #testResult{background:#101b1c;border-color:#314345;color:#b2c6c5}
+.dark .search input{color:#e4eeee}
+.dark .search input::placeholder{color:#93abaa}
+.dark .row,.dark .pathItem+.pathItem{border-color:#283738}
+.dark .row:hover,.dark .modes button[aria-pressed=true]{background:#253937;color:#93f5d6}
+.dark kbd{background:#273536;box-shadow:0 1px 0 #526262;border-color:#485b5c;color:#e0eded}
+.dark .escape kbd{box-shadow:none}
+.dark .origin,.dark #globalTip,.dark #editor label,.dark #filters,.dark dialog p{color:#adc3c4}
+.dark #mods button[aria-pressed=true],.dark #record,.dark #testResult.hit,.dark [aria-pressed=true] small{background:#173d34;color:#94efd1;border-color:#289472}
+.dark .check:checked{background:#108362;border-color:#30b38a}
+.dark #validation,.dark #deleteGame,.dark #gameError{color:#ffac91}
+.dark #toast{background:#ceeede;color:#102820}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
+html.switching-theme button{transition:none}

@@ -1,6 +1,6 @@
 {
   "productName": "KeyGuard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "local.keyguard.desktop",
   "build": {
     "frontendDist": "ui"
@@ -10,8 +10,8 @@
     "windows": [
       {
         "title": "KeyGuard · 快捷键防误触",
-        "width": 940,
-        "height": 750,
+        "width": 990,
+        "height": 780,
         "minWidth": 740,
         "minHeight": 545,
         "center": true,
@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; script-src 'self'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://api.github.com/repos/SevenJL/keyguard/releases/latest; img-src 'self' data:; style-src 'self'; script-src 'self'"
     }
   },
   "bundle": {

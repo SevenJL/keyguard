@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>KeyGuard · 快捷键防误触</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tools.css">
+  <script defer src="locale.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="tools.js"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -16,12 +19,19 @@
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
     <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3M2 12h20"/></symbol>
     <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6 5.5a9 9 0 1 0 12 0"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M4 20V9h3v11zm7 0V4h3v16zm7 0v-7h3v7z"/></symbol>
+    <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h6m5 0h7M3 17h10m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
     <symbol id="keys" viewBox="0 0 24 24"><rect x="1.8" y="5" width="20.4" height="14" rx="2.4"/><path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15.5h8"/></symbol>
   </svg>
   <header>
     <span class="brand"><svg><use href="#shield"/></svg></span>
     <strong>KeyGuard</strong><span class="subtitle">快捷键防误触</span>
-    <button id="help" class="quiet"><svg><use href="#question"/></svg>使用说明</button>
+    <div class="headerTools">
+      <button id="testPanel" class="quiet"><svg><use href="#keys"/></svg>按键测试</button>
+      <button id="report" class="quiet"><svg><use href="#bars"/></svg>统计</button>
+      <button id="settings" class="quiet"><svg><use href="#tune"/></svg>设置</button>
+      <button id="help" class="quiet"><svg><use href="#question"/></svg>帮助</button>
+    </div>
   </header>
   <main>
     <section class="hero">
@@ -29,6 +39,7 @@
       <p id="summary">正在读取规则…</p>
       <div class="actions">
         <button id="powerBtn" disabled><svg><use href="#power"/></svg><span>开启保护</span></button>
+        <button id="pauseBtn" hidden>暂停</button>
         <span class="escape">紧急解除 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F11</kbd></span>
       </div>
     </section>
@@ -36,6 +47,7 @@
       <div class="modes">
         <button id="globalMode" aria-pressed="true">全局</button>
         <button id="autoMode" aria-pressed="false">指定游戏</button>
+        <button id="fullMode" aria-pressed="false">全屏</button>
       </div>
       <span id="globalTip">选择「指定游戏」，切到其他应用时自动暂停</span>
       <div id="editor" hidden>
@@ -59,11 +71,44 @@
         <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索按键或功能" aria-label="搜索按键或功能"></label>
         <span id="hint"></span>
       </div>
+      <div id="filters" hidden>
+        <select id="diff" aria-label="对比扫描结果">
+          <option value="current">当前占用</option><option value="new">新增</option>
+          <option value="gone">已释放</option><option value="same">未变化</option>
+        </select>
+        <label><input id="noWin" type="checkbox">隐藏 Win</label>
+        <label><input id="onlyChosen" type="checkbox">只看已选</label>
+        <label><input id="unlabeled" type="checkbox">无说明</label>
+        <span id="compared"></span>
+      </div>
       <div class="columns grid"><span>快捷键</span><span>功能</span><span>来源</span><span>拦截</span></div>
       <div id="list"></div>
     </section>
     <footer><svg><use href="#keys"/></svg><span id="stats"></span><span>最小化后继续运行，关闭窗口即解除保护</span></footer>
   </main>
+  <dialog id="options">
+    <div class="heading"><h2>设置</h2><small id="build"></small><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <label class="setting">界面语言<select id="language"><option value="zh">简体中文</option><option value="en">English</option></select></label>
+    <label class="setting">外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    <label class="setting">登录 Windows 时启动到托盘<input type="checkbox" id="autorun" disabled></label>
+    <label class="setting">启动时检查 GitHub 更新<input type="checkbox" id="autoCheck"></label>
+    <div class="setting"><span id="updateState">仅检查版本，不自动安装</span><button id="checkUpdate">检查更新</button><button id="releasePage" hidden>查看新版</button></div>
+    <h3>配置备份</h3>
+    <p>JSON 包含规则、游戏名和程序路径。请勿公开含个人路径的备份。导入前请先解除保护。</p>
+    <div class="backup"><button id="export">导出配置</button><button id="import">导入配置</button><input id="file" hidden type="file" accept=".json,application/json"></div>
+    <div id="importBox" hidden><p id="importSummary"></p><div id="importDetail"></div><div class="buttons"><button id="cancelImport">取消</button><button id="applyImport">确认替换配置</button></div></div>
+    <p id="optionsMsg" role="status"></p>
+  </dialog>
+  <dialog id="pauseDialog">
+    <div class="heading"><h2>临时暂停</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p>时间结束后自动恢复。紧急解除会取消倒计时。</p>
+    <div class="backup"><button data-sec="10">10 s</button><button data-sec="30">30 s</button><button data-sec="60">60 s</button></div>
+  </dialog>
+  <dialog id="statistics">
+    <div class="heading"><h2>拦截统计</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p>本轮各配置合计，长按只计一次。下次开启保护时清零。</p>
+    <div id="totals"></div><div id="chart"></div>
+  </dialog>
   <dialog id="gameDialog">
     <div class="heading"><h2 id="gameTitle">添加游戏</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
     <p id="gameTip"></p>
@@ -92,16 +137,21 @@
     <p>启动和手动扫描时会临时尝试注册一批全局组合并立即释放。结果包含已占用和部分系统保留组合，无法确认所属程序。游戏内部、驱动和 Fn 快捷键可能查不到。可手动添加组合。</p>
     <h3>有哪些限制？</h3>
     <p>Win 键规则会禁用左右 Win，其他按键仍可传给游戏。单独拦截 Win 组合时，松开 Win 可能弹出开始菜单。组合按修饰键精确匹配。受保护的系统操作、部分提权程序和直接读取设备的游戏可能不受影响。</p>
-    <p>仅在保护开启时处理键盘事件。配置、程序路径和规则保存在本机，不记录输入内容或前台应用历史。</p>
+    <h3>全屏模式如何工作？</h3>
+    <p>全屏模式使用全局规则，前台窗口的内容区域覆盖一整块显示器时生效，可能包括视频和浏览器。普通最大化窗口通常不会触发。</p>
+    <p>仅在保护或手动录入期间处理按键。配置和路径保存在本机，不保留输入历史。检查更新会访问 GitHub。</p>
   </dialog>
   <dialog id="custom">
-    <div class="heading"><h2>添加快捷键</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
-    <p>选择修饰键和主键。添加后会自动勾选。</p>
+    <div class="heading"><h2 id="shortcutTitle">添加快捷键</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p>手动选择，或点击录入后按一次组合键。测试只模拟当前编辑的规则，不向游戏发送按键。</p>
+    <button id="record"><svg><use href="#keys"/></svg><span>录入快捷键</span></button>
+    <div id="recordNote" role="status"></div>
     <div id="mods"></div>
     <label for="key">主键</label><select id="key"></select>
     <div id="preview"></div>
+    <div id="testResult" role="status"></div>
     <p id="validation"></p>
-    <div class="buttons"><button class="dismiss">取消</button><button id="save">添加并选择</button></div>
+    <div class="buttons"><button class="dismiss">取消</button><button id="tryRule">测试规则</button><button id="save">添加并选择</button></div>
   </dialog>
   <div role="status" id="toast" hidden></div>
 </body>

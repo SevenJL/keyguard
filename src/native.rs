@@ -10,6 +10,7 @@ use std::{
         mpsc, Arc, RwLock,
     },
     thread::{self, JoinHandle},
+    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, LRESULT, WPARAM},
@@ -25,6 +26,7 @@ pub struct Scan {
     checked: usize,
     busy: Vec<Chord>,
     unknown: usize,
+    uncertain: Vec<Chord>,
 }
 
 // Use a short-lived thread with its own hotkey namespace. Never synthesize a press.
@@ -33,6 +35,7 @@ pub fn probe() -> Result<Scan, String> {
         checked: 0,
         busy: Vec::new(),
         unknown: 0,
+        uncertain: Vec::new(),
     };
     for c in keys::candidates() {
         scan.checked += 1;
@@ -48,6 +51,7 @@ pub fn probe() -> Result<Scan, String> {
                 scan.busy.push(c);
             } else {
                 scan.unknown += 1;
+                scan.uncertain.push(c);
             }
         }
     }
@@ -57,6 +61,51 @@ pub fn probe() -> Result<Scan, String> {
 pub struct Controls {
     pub binding: RwLock<Option<Binding>>,
     pub count: AtomicU64,
+    hits: Vec<AtomicU64>,
+    started: Instant,
+    resume_at: AtomicU64,
+}
+
+impl Controls {
+    fn millis(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+    pub fn pause(&self, seconds: u64) {
+        self.resume_at.store(
+            if seconds == 0 {
+                0
+            } else {
+                self.millis() + seconds * 1000
+            },
+            Ordering::Relaxed,
+        );
+    }
+    pub fn remaining(&self) -> u64 {
+        self.resume_at
+            .load(Ordering::Relaxed)
+            .saturating_sub(self.millis())
+            .div_ceil(1000)
+    }
+    fn record(&self, c: Chord) {
+        self.hits[c.mods as usize * 256 + c.key as usize].fetch_add(1, Ordering::Relaxed);
+        self.count.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn breakdown(&self) -> Vec<(Chord, u64)> {
+        self.hits
+            .iter()
+            .enumerate()
+            .filter_map(|(i, hit)| {
+                let n = hit.load(Ordering::Relaxed);
+                (n > 0).then_some((
+                    Chord {
+                        mods: (i / 256) as u8,
+                        key: i as u8,
+                    },
+                    n,
+                ))
+            })
+            .collect()
+    }
 }
 
 struct Session {
@@ -84,11 +133,13 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let rules = binding
                     .as_deref()
                     .and_then(Option::as_ref)
-                    .filter(|b| b.applies(Focus::current))
+                    .filter(|b| s.controls.remaining() == 0 && b.applies(Focus::current))
                     .map_or(&[0; 256], |b| &b.rules);
                 match s.keyboard.event(rules, key, up) {
                     Action::Block => {
-                        s.controls.count.fetch_add(1, Ordering::Relaxed);
+                        if let Some(hit) = s.keyboard.hit {
+                            s.controls.record(hit);
+                        }
                         true
                     }
                     Action::Repeat => true,
@@ -118,6 +169,9 @@ impl Worker {
         let controls = Arc::new(Controls {
             binding: RwLock::new(binding),
             count: AtomicU64::new(0),
+            hits: (0..4096).map(|_| AtomicU64::new(0)).collect(),
+            started: Instant::now(),
+            resume_at: AtomicU64::new(0),
         });
         let shared = controls.clone();
         let (tx, rx) = mpsc::channel();
@@ -203,6 +257,39 @@ mod tests {
                 .busy
                 .contains(&c));
         }
+    }
+
+    #[test]
+    fn statistics_only_count_matched_presses() {
+        let worker = Worker::start(None).unwrap();
+        let c = &worker.controls;
+        let alt_tab = Chord { mods: 1, key: 9 };
+        let win = Chord { mods: 0, key: 91 };
+        let rules = keys::compile(&[win, alt_tab]).unwrap();
+        let mut keyboard = Keyboard::new([false; 256]);
+        for (key, up) in [
+            (92, false),
+            (164, false),
+            (9, false),
+            (9, false),
+            (9, true),
+            (65, false),
+        ] {
+            keyboard.event(&rules, key, up);
+            if let Some(hit) = keyboard.hit {
+                c.record(hit);
+            }
+        }
+        assert_eq!(c.breakdown(), vec![(win, 1), (alt_tab, 1)]);
+        assert_eq!(c.count.load(Ordering::Relaxed), 2);
+        c.pause(30);
+        assert!(c.remaining() > 0);
+        c.pause(0);
+        assert_eq!(c.remaining(), 0);
+        c.pause(1);
+        thread::sleep(std::time::Duration::from_millis(1010));
+        assert_eq!(c.remaining(), 0);
+        worker.stop().unwrap();
     }
 
     #[test]

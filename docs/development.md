@@ -22,6 +22,9 @@ cargo run --locked
 | [src/keys.rs](../src/keys.rs) | 校验组合、生成候选、编译规则、跟踪按下和释放。 |
 | [src/games.rs](../src/games.rs) | 枚举运行中的应用、打开 EXE 选择器、校验绑定路径并识别前台窗口。 |
 | [src/native.rs](../src/native.rs) | 调用 Win32 接口探测注册状态，在专用消息线程安装和卸载钩子。 |
+| [src/capture.rs](../src/capture.rs) | 前台单次录入和基于规则的按键模拟。 |
+| [src/settings.rs](../src/settings.rs) | 登录启动、语言、配置导出和固定发布页入口。 |
+| [ui/tools.js](../ui/tools.js)、[ui/locale.js](../ui/locale.js)、[ui/tools.css](../ui/tools.css) | 录入、统计、暂停、配置导入、版本检查、双语和外观。 |
 | [ui/app.js](../ui/app.js) | 预设、搜索过滤、选择持久化、状态同步。 |
 | [ui/index.html](../ui/index.html)、[ui/style.css](../ui/style.css) | 桌面界面、帮助和组合键选择器。 |
 | [tauri.conf.json](../tauri.conf.json) | 窗口参数、静态资源和内容安全策略。 |
@@ -34,11 +37,17 @@ cargo run --locked
 
 `Worker` 在专用线程安装 [WH_KEYBOARD_LL 钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc)。回调尝试读取当前规则，对已经拦截的按键同时处理长按和松开事件。长按重复不重复计数。更新规则期间若暂时获取不到读锁，会用空规则处理该次事件，避免等待界面线程。
 
-**停止**。`stop` 请求工作线程退出。紧急解除组合直接通知当前消息循环退出。界面在保护开启时轮询 `status`，因此托盘解除后可能稍晚才刷新显示。
+**停止与暂停**。`stop` 请求工作线程退出。紧急解除组合直接通知当前消息循环退出。界面在保护开启时轮询 `status`，因此托盘解除后可能稍晚才刷新显示。暂停截止时间基于工作线程的单调时钟。暂停时使用空规则，保留紧急解除和已拦截键的释放处理。统计按修饰键和虚拟键码索引，只计算首次命中。
+
+**录入**。用户主动发起时才建立单独的短期钩子。每次事件检查窗口是否仍在前台，结束、超时或失去焦点后卸载。按键测试使用独立的 `Keyboard` 实例模拟一组按下事件。
+
+**全屏**。前台窗口客户区的屏幕坐标和尺寸须与所在显示器矩形一致。排除自身、桌面和任务栏窗口，复用全局规则。
 
 **指定游戏**。开启后，独立线程约每 120 毫秒获取前台窗口和进程，使用有限查询权限读取可执行文件路径，按小写完整路径查找非空规则。失去焦点、目标退出、访问失败时不匹配新按键。回调在应用规则前再次核对窗口句柄和进程 ID，不在回调中查询进程路径。先前被拦截的按键仍会处理其松开事件。紧急解除会结束工作线程，前台切换无法重启它。
 
 **数据**。前端把选择编码为 `mods:key`，与模式、配置名和绑定路径一起保存在 WebView2 的 `localStorage` 中，键名为 `keyguard.config.v2`。首次使用时若找不到新配置，读取 `keyguard.selection.v1` 作为全局选择。按键状态和本轮计数只在内存中维护。修改键码支持范围时，要同步检查 Rust 的 `Chord::allowed` 和前端的 `names`、`invalid`。
+
+**配置和联网**。`keyguard-1` 备份只包含模式、规则和游戏资料。导入先校验和预览，停止保护后才允许覆盖。用户开启登录启动时，在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `SevenJL.KeyGuard`，值为带引号的 EXE 路径和 `--tray`。手动或选择启动时检查更新后，应用向 GitHub 查询本仓库的最新正式版，比较三段数字版本号。
 
 ## 验证修改
 
@@ -49,7 +58,7 @@ cargo test --release --locked
 cargo build --release --locked
 ```
 
-可选的 `node --check ui/app.js` 只检查 JavaScript 语法。自动构建使用 [Windows CI](../.github/workflows/windows.yml)，可执行文件位于 `target\release\keyguard.exe`。
+[Windows CI](../.github/workflows/windows.yml) 还会用 Node.js 检查前端与测试脚本的语法。可执行文件位于 `target\release\keyguard.exe`。
 
 原生测试会短暂注册 Ctrl + Alt + Shift + F24 并验证释放，还会安装和卸载一次空规则钩子。请在空闲的 Windows 桌面运行。若该组合已被其他软件占用，可先使用 `cargo test --release --locked keys::tests` 验证纯规则逻辑，并在报告中注明跳过了原生测试。
 
@@ -60,6 +69,8 @@ cargo build --release --locked
 - 保护中取消最后一项，确认状态变回「未开启」。
 - 分别验证最小化、托盘解除、关闭窗口后的行为。
 - 重新扫描后，核对已选规则没有丢失。
+- 核对全屏与窗口化模式、暂停倒计时和提前解除。录入时切出窗口，验证会取消录入。
+- 检查备份预览、拒绝重复路径和保留快捷键。只在测试账户验证真实登录启动和移除。
 
 自动测试覆盖规则逻辑和部分 Win32 调用，无法替代特定游戏或输入设备上的兼容性测试。
 
@@ -77,22 +88,25 @@ cargo test --release --locked live_foreground_is_resolvable -- --ignored
 npm install --prefix target/qa --ignore-scripts playwright-core@1.66.1
 $env:NODE_PATH = "$PWD\target\qa\node_modules"
 node tests/ui.cjs
+node tests/tools.cjs
 ```
+
+[工具回归测试](../tests/tools.cjs) 还覆盖扫描差异、全屏、暂停、统计、配置校验、主题和语言。测试使用模拟的 GitHub 响应与原生接口，不更改实际登录项。
 
 ## 推送标签发布正式版
 
-在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.2.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.3.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
 
 ```powershell
 git switch main
 git pull --ff-only
 git log -1 --oneline
-git tag -a v0.2.1 -m "KeyGuard v0.2.1"
-git push origin refs/tags/v0.2.1
+git tag -a v0.3.1 -m "KeyGuard v0.3.1"
+git push origin refs/tags/v0.3.1
 ```
 
 - 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
-- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.2.1`（Python 3.10+），再按上文构建。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.3.1`（Python 3.10+），再按上文构建。
 - Windows 检查和测试通过后，流程核对 EXE 版本并打包。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
 - 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
 

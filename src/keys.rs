@@ -33,7 +33,7 @@ impl Chord {
             65..=90 | 93 | 96..=107 | 109..=111 | 112..=135 | 144 | 145 | 186..=192 | 219..=222)
     }
 
-    fn escape_route(self) -> bool {
+    pub fn escape_route(self) -> bool {
         let ctrl_shift = self.mods & (CTRL | SHIFT) == CTRL | SHIFT;
         (ctrl_shift && matches!(self.key, ESC | F11))
             || (self.mods & (ALT | CTRL) == ALT | CTRL && self.key == DELETE)
@@ -78,6 +78,7 @@ pub struct Keyboard {
     // Keep only the held state. No input history or text is collected.
     down: [bool; 256],
     suppressed: [bool; 256],
+    pub hit: Option<Chord>,
 }
 
 impl Keyboard {
@@ -85,10 +86,11 @@ impl Keyboard {
         Self {
             down,
             suppressed: [false; 256],
+            hit: None,
         }
     }
 
-    fn modifiers(&self) -> u8 {
+    pub fn modifiers(&self) -> u8 {
         let d = &self.down;
         (u8::from(d[164] || d[165]) * ALT)
             | (u8::from(d[162] || d[163]) * CTRL)
@@ -97,6 +99,7 @@ impl Keyboard {
     }
 
     pub fn event(&mut self, rules: &Rules, key: u8, up: bool) -> Action {
+        self.hit = None;
         let i = key as usize;
         let was_down = std::mem::replace(&mut self.down[i], !up);
         if up {
@@ -118,8 +121,8 @@ impl Keyboard {
             return Action::Pass;
         }
         let win = matches!(key, LWIN | RWIN);
-        let blocked = if win {
-            rules[LWIN as usize] != 0
+        self.hit = if win {
+            (rules[LWIN as usize] != 0).then_some(Chord { mods: 0, key: LWIN })
         } else {
             // Match explicit Win chords first, then what the foreground app sees.
             // A Win key already held when protection started may have passed through.
@@ -131,9 +134,12 @@ impl Keyboard {
             } else {
                 mods & !WIN
             };
-            rules[i] & ((1 << mods) | (1 << visible)) != 0
+            [mods, visible]
+                .into_iter()
+                .find(|m| rules[i] & (1 << m) != 0)
+                .map(|mods| Chord { mods, key })
         };
-        if blocked {
+        if self.hit.is_some() {
             self.suppressed[i] = true;
             Action::Block
         } else {

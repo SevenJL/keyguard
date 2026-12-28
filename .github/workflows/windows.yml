@@ -29,7 +29,11 @@ jobs:
       - name: Check formatting
         run: cargo +stable fmt --all -- --check
       - name: Check UI syntax
-        run: node --check ui/app.js
+        run: |
+          foreach ($file in Get-ChildItem ui/*.js, tests/*.cjs) {
+            node --check $file.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
       - name: Lint Rust
         run: cargo +stable clippy --release --locked --all-targets -- -D warnings
       - name: Run tests
@@ -110,7 +114,9 @@ jobs:
           [下载 Windows x64 EXE](https://github.com/$GH_REPO/releases/download/$TAG/$exe) · [使用指南](https://github.com/$GH_REPO/blob/$TAG/docs/usage.md)
 
           下载后直接运行，需要 WebView2 运行时。此版本未经代码签名。
-          支持全局和指定游戏两种模式。点击「添加游戏」可为游戏主程序配置独立规则，开启后随前台窗口自动切换。
+          支持全局、指定游戏、全屏三种模式。全屏模式共用全局规则，也适用于全屏视频。
+          可对比两次扫描、录入和测试组合键、查看按键统计，或暂停保护 10、30、60 秒。
+          设置中可备份和导入配置、切换中英文与主题。登录启动到托盘和启动时检查更新默认关闭。
           按 **Ctrl + Shift + F11** 可紧急解除。详情见[更新记录](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)。
 
           SHA-256

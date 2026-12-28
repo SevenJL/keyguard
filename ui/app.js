@@ -32,7 +32,8 @@ const presets = new Map([
 ]);
 const common = [...presets.keys()];
 const storage = 'keyguard.config.v2';
-let config = {automatic:false, selected:common.slice(0,4), games:[]};
+let config = {automatic:false, fullscreen:false, selected:common.slice(0,4), games:[]};
+let paused = 0;
 let editing = 0, matched = null, revision = 0;
 let chosen = new Set(config.selected);
 
@@ -48,7 +49,7 @@ function changeEditor(index) {
 }
 
 function wire(c, convert) {
-  return {automatic:c.automatic, selected:convert(c.selected),
+  return {automatic:c.automatic, fullscreen:c.fullscreen===true, selected:convert(c.selected),
     games:c.games.map(g => ({name:g.name,paths:g.paths,selected:convert(g.selected)}))};
 }
 function loadConfig() {
@@ -65,6 +66,7 @@ function loadConfig() {
 }
 
 let found = new Set();
+let before = null, uncertain = new Set(), lastScan = '';
 let tab = 'common', active = false, count = 0, pending = false, toastTimer;
 let scanData, scanning = false, ready = false;
 function notify(text) {
@@ -107,28 +109,41 @@ function combo(id) {
 function renderStatus() {
   renderHint();
   const auto = config.automatic;
+  const full = config.fullscreen;
   const enabled = config.games.filter(g => g.selected.length).length;
-  const waiting = active && auto && !matched;
+  const waiting = active && (auto || full) && !matched;
   document.body.classList.toggle('active', active);
-  document.body.classList.toggle('waiting', waiting);
-  $('state').textContent = !active ? '未开启' : waiting ? '等待游戏' : '保护中';
+  document.body.classList.toggle('waiting', waiting || paused>0);
+  $('state').textContent = !active ? tr('未开启') : paused ? tr('已暂停')+' '+paused+'s' : waiting ? tr(full?'等待全屏':'等待游戏') : tr('保护中');
+  $('pauseBtn').hidden = !active;
+  $('pauseBtn').textContent = tr(paused?'恢复':'暂停');
+  $('pauseBtn').disabled = pending;
   $('powerBtn').disabled = !ready || pending || (!active && !usable(config));
-  $('powerBtn').querySelector('span').textContent = active ? '解除保护' : '开启保护';
-  $('globalMode').ariaPressed = String(!auto);
+  $('powerBtn').querySelector('span').textContent = tr(active ? '解除保护' : '开启保护');
+  $('globalMode').ariaPressed = String(!auto && !full);
   $('autoMode').ariaPressed = String(auto);
+  $('fullMode').ariaPressed = String(full);
+  $('globalTip').textContent = tr(full?'共用全局规则，浏览器和视频全屏也会生效':'选择「指定游戏」，切到其他应用时自动暂停');
   $('globalTip').hidden = auto;
   $('editor').hidden = !auto;
-  for (const id of ['newGame','globalMode','autoMode','profile','editGame','add']) {
+  for (const id of ['newGame','globalMode','autoMode','fullMode','profile','editGame','add']) {
     $(id).disabled = !ready || pending;
   }
   $('profile').disabled ||= !config.games.length;
   $('editGame').disabled ||= !config.games.length;
   $('add').disabled ||= auto && !config.games.length;
   let summary;
-  if (auto) {
-    if (!active) summary = enabled ? '已配置 '+enabled+' 款游戏，开启后仅在对应窗口处于前台时拦截'
-      : config.games.length ? '请为至少一款游戏勾选快捷键' : '请先添加需要保护的游戏';
-    else summary = (waiting ? '已暂停拦截，切回已配置的游戏后自动恢复' : '正在保护 '+matched)+' · 本次拦截 '+count+' 次';
+  const total = en ? count+' blocked' : '本次拦截 '+count+' 次';
+  if (paused) {
+    summary = tr('倒计时结束后自动恢复')+' · '+total;
+  } else if (auto) {
+    if (!active) summary = enabled ? (en ? enabled+' game profiles ready. Only matching windows are protected.' : '已配置 '+enabled+' 款游戏，开启后仅在对应窗口处于前台时拦截')
+      : tr(config.games.length ? '请为至少一款游戏勾选快捷键' : '请先添加需要保护的游戏');
+    else summary = (waiting ? tr('已暂停拦截，切回已配置的游戏后自动恢复') : tr('正在保护')+' '+matched)+' · '+total;
+  } else if (full) {
+    summary = !active ? tr('开启后仅在全屏窗口中应用全局规则') : tr(waiting?'切至全屏应用后自动生效':'正在保护全屏应用')+' · '+total;
+  } else if (en) {
+    summary = active ? chosen.size+' global shortcuts · '+total : chosen.size ? chosen.size+' shortcuts selected for all apps' : 'Choose a shortcut below';
   } else {
     summary = active ? '正在全局保护 '+chosen.size+' 项快捷键，本次已拦截 '+count+' 次'
       : chosen.size ? '已选择 '+chosen.size+' 项快捷键，开启后将在当前桌面全局拦截' : '请在下方勾选需要拦截的快捷键';
@@ -138,22 +153,43 @@ function renderStatus() {
 
   $('chosenCount').textContent = chosen.size;
   $('foundCount').textContent = scanData ? found.size : '–';
-  $('stats').textContent = scanning ? '正在检测全局快捷键…' : scanData
-    ? '已检测 '+scanData.checked.toLocaleString('en-US')+' 个组合，发现 '+found.size+' 个占用项'
-      +(scanData.unknown ? '，'+scanData.unknown+' 个无法判断' : '')
-    : '尚未完成扫描';
+  $('stats').textContent = scanning ? tr('正在检测全局快捷键…') : scanData
+    ? (en ? scanData.checked.toLocaleString('en-US')+' checked · '+found.size+' in use' : '已检测 '+scanData.checked.toLocaleString('en-US')+' 个组合，发现 '+found.size+' 个占用项')
+      +(scanData.unknown ? (en ? ' · '+scanData.unknown+' unclear' : '，'+scanData.unknown+' 个无法判断') : '')
+    : tr('尚未完成扫描');
 }
 
 function renderHint() {
-  $('hint').textContent = tab==='found' ? '含系统保留项，无法识别占用程序'
+  $('hint').textContent = tr(tab==='found' ? '含系统保留项，无法识别占用程序'
     : tab==='chosen' ? '取消勾选即可从列表移除'
-    : active ? '修改后立即生效' : '勾选需要拦截的快捷键';
+    : active ? '修改后立即生效' : '勾选需要拦截的快捷键');
 }
+
+function scanRows() {
+  const added = before ? [...found].filter(id => !before.busy.has(id) && !before.uncertain.has(id)) : [];
+  const gone = before ? [...before.busy].filter(id => !found.has(id) && !uncertain.has(id)) : [];
+  const same = before ? [...found].filter(id => before.busy.has(id)) : [];
+  const groups = {current:[...found],new:added,gone,same};
+  for (const option of $('diff').options) {
+    const names = {current:'当前占用',new:'新增',gone:'已释放',same:'未变化'};
+    option.textContent = tr(names[option.value])+'  '+groups[option.value].length;
+    option.disabled = !before && option.value!=='current';
+  }
+  $('compared').textContent = before ? before.time+' → '+lastScan : tr('重新扫描后可对比');
+  return groups[$('diff').value].filter(id =>
+    !($('noWin').checked && (chord(id).mods&8)) &&
+    (!$('onlyChosen').checked || chosen.has(id)) && (!$('unlabeled').checked || !presets.has(id)));
+}
+for (const id of ['diff','noWin','onlyChosen','unlabeled']) $(id).onchange = () => {
+  renderList();
+  $('list').scrollTop=0;
+};
 
 function renderList() {
   renderHint();
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed',b.dataset.tab===tab));
-  const source = tab==='found' ? found : tab==='chosen' ? chosen : common;
+  $('filters').hidden = tab!=='found';
+  const source = tab==='found' ? scanRows() : tab==='chosen' ? chosen : common;
   const normalize = s => s.toLowerCase().replace(/[\s+]/g,'');
   const query = $('query').value.trim().toLowerCase();
   const filter = normalize(query);
@@ -162,8 +198,8 @@ function renderList() {
   const rows = document.createDocumentFragment();
   for (const id of source) {
     const label = keysOf(id).join(' + ');
-    const description = presets.get(id) || (found.has(id) ? '未知功能' : '自定义组合');
-    const origin = tab==='found' ? '本机扫描' : presets.has(id) ? '常用预设' : found.has(id) ? '本机扫描' : '手动添加';
+    const description = tr(presets.get(id) || (found.has(id) || tab==='found' ? '未知功能' : '自定义组合'));
+    const origin = tr(tab==='found' ? (!found.has(id)?'已释放':before && !before.busy.has(id) && !before.uncertain.has(id)?'新增':'本机扫描') : presets.has(id) ? '常用预设' : found.has(id) ? '本机扫描' : '手动添加');
     if (chordSearch) {
       const parts = label.toLowerCase().split(/[\s+]+/);
       if (!tokens.every(t => parts.includes(t))) continue;
@@ -185,7 +221,7 @@ function renderList() {
       const next = new Set(chosen);
       if (input.checked) next.add(id); else next.delete(id);
       if (!await update(next)) input.checked = chosen.has(id);
-      if (tab==='chosen') renderList();
+      if (tab==='chosen' || (tab==='found' && $('onlyChosen').checked)) renderList();
     });
     row.append(combo(id), desc, tag, input);
     rows.append(row);
@@ -193,8 +229,8 @@ function renderList() {
   if (!rows.childElementCount) {
     const message = document.createElement('div');
     message.className = 'empty';
-    message.textContent = filter ? '没有匹配的快捷键' : tab==='chosen' ? '还没有选择快捷键'
-      : scanning ? '正在扫描…' : scanData ? '没有检测到已占用的组合' : '请点击「重新扫描」';
+    message.textContent = tr(filter ? '没有匹配的快捷键' : tab==='chosen' ? '还没有选择快捷键'
+      : scanning ? '正在扫描…' : scanData ? '没有匹配的快捷键' : '请点击「重新扫描」');
     rows.append(message);
   }
   $('list').replaceChildren(rows);
@@ -209,6 +245,7 @@ function switchTab(next) {
 function sync(state) {
   active = state.active;
   count = state.count;
+  paused = active ? state.paused || 0 : 0;
   matched = active ? state.game : null;
 }
 async function commit(next, index, toggle=false) {
@@ -217,16 +254,16 @@ async function commit(next, index, toggle=false) {
   revision++;
   renderStatus();
   try {
-    if (active && (toggle || !usable(next) || next.automatic !== config.automatic)) {
+    if (active && (toggle || !usable(next) || next.automatic !== config.automatic || next.fullscreen !== config.fullscreen)) {
       sync(await invoke('stop'));
-      notify('保护已解除，本次共拦截 '+count+' 次');
+      notify(en?'Protection off · '+count+' blocked':'保护已解除，本次共拦截 '+count+' 次');
     } else if (active || toggle) {
       sync(await invoke('protect',{config:wire(next, ids => ids.map(chord)),start:toggle}));
     }
     config = next;
     changeEditor(index);
     try { localStorage.setItem(storage, JSON.stringify(config)); }
-    catch { notify('无法保存选择，本次操作仍然生效'); }
+    catch { notify(tr('无法保存选择，本次操作仍然生效')); }
     return true;
   } catch (err) {
     notify(String(err));
@@ -244,13 +281,14 @@ async function update(next, toggle=false) {
   return commit(c,editing,toggle);
 }
 
-async function changeMode(automatic) {
-  if (config.automatic === automatic) return;
+async function changeMode(automatic,fullscreen=false) {
+  if (config.automatic === automatic && config.fullscreen === fullscreen) return;
   if (automatic && !config.games.length) return openGame(-1);
-  if (await commit({...config,automatic},editing)) switchTab('common');
+  if (await commit({...config,automatic,fullscreen},editing)) switchTab('common');
 }
 $('globalMode').onclick = () => changeMode(false);
 $('autoMode').onclick = () => changeMode(true);
+$('fullMode').onclick = () => changeMode(false,true);
 $('profile').onchange = () => {
   changeEditor(Number($('profile').value));
   renderStatus();
@@ -263,10 +301,14 @@ async function scan(manual=false) {
   $('rescan').disabled = true;
   renderStatus();
   try {
-    scanData = await invoke('scan');
+    const result = await invoke('scan');
+    if (scanData) before = {busy:found,uncertain,time:lastScan};
+    scanData = result;
+    lastScan = new Date().toLocaleTimeString('en-GB');
     found = new Set(scanData.busy.map(idOf));
+    uncertain = new Set((scanData.uncertain || []).map(idOf));
     if (manual) switchTab('found');
-  } catch (err) { notify('扫描失败，'+String(err)); }
+  } catch (err) { notify((en?'Scan failed · ':'扫描失败，')+String(err)); }
   finally {
     scanning = false;
     $('rescan').disabled = false;
@@ -280,12 +322,14 @@ function customKey() {
   return {mods,key:Number($('key').value)};
 }
 function preview() {
+  $('testResult').textContent = '';
   const entry = customKey();
   const id = idOf(entry);
   $('preview').replaceChildren(combo(id));
   const reason = invalid(entry) || (chosen.has(id) ? '此快捷键已选择' : '');
-  $('validation').textContent = reason;
-  $('save').disabled = Boolean(reason);
+  $('validation').textContent = tr(reason);
+  $('tryRule').disabled = !!invalid(entry);
+  $('save').disabled = Boolean(reason) || (config.automatic && !config.games.length);
 }
 for (const [flag,name] of modifiers) {
   const button = document.createElement('button');
@@ -300,6 +344,8 @@ for (const [flag,name] of modifiers) {
 for (const [key,name] of Object.entries(names)) $('key').add(new Option(name,key));
 $('key').onchange = preview;
 $('add').onclick = () => {
+  $('shortcutTitle').textContent = tr('添加快捷键');
+  $('recordNote').textContent = '';
   for (const b of $('mods').children) b.ariaPressed = b.value==='2' ? 'true' : 'false';
   $('key').value = 9;
   preview();
@@ -330,7 +376,7 @@ let draftPaths = [], draftIndex = -1, request = 0;
 function drawPaths() {
   $('gameError').textContent = '';
   $('paths').replaceChildren();
-  if (!draftPaths.length) $('paths').textContent = '从窗口列表选择，或浏览本地 EXE 文件';
+  if (!draftPaths.length) $('paths').textContent = tr('从窗口列表选择，或浏览本地 EXE 文件');
   draftPaths.forEach((path,i) => {
     const row = document.createElement('div');
     row.className = 'pathItem';
@@ -338,7 +384,7 @@ function drawPaths() {
     text.textContent = path;
     const remove = document.createElement('button');
     remove.className = 'quiet';
-    remove.textContent = '移除';
+    remove.textContent = tr('移除');
     remove.onclick = () => { draftPaths.splice(i,1); drawPaths(); };
     row.append(text,remove);
     $('paths').append(row);
@@ -347,11 +393,11 @@ function drawPaths() {
 
 function bindPath(path) {
   if (!path) return;
-  if (!validPath(path)) { $('gameError').textContent = '请选择 EXE 文件'; return; }
+  if (!validPath(path)) { $('gameError').textContent = tr('请选择 EXE 文件'); return; }
   const duplicate = p => pathKey(p) === pathKey(path);
   const owner = config.games.find((g,i) => i!==draftIndex && g.paths.some(duplicate));
   if (owner || draftPaths.some(duplicate)) {
-    $('gameError').textContent = owner ? '该程序已绑定到「'+owner.name+'」' : '该程序已经加入';
+    $('gameError').textContent = owner ? (en?'Already linked to '+owner.name:'该程序已绑定到「'+owner.name+'」') : tr('该程序已经加入');
     return;
   }
   draftPaths.push(path);
@@ -361,15 +407,15 @@ function bindPath(path) {
 
 async function loadApps() {
   const id = ++request;
-  $('running').replaceChildren(new Option('正在读取窗口…',''));
+  $('running').replaceChildren(new Option(tr('正在读取窗口…'),''));
   try {
     const paths = await invoke('running_apps');
     if (request !== id) return;
     paths.sort((a,b) => basename(a).localeCompare(b));
-    $('running').replaceChildren(new Option(paths.length?'选择窗口对应的程序':'未找到窗口，可浏览 EXE 文件',''),
+    $('running').replaceChildren(new Option(paths.length?tr('选择窗口对应的程序'):tr('未找到窗口，可浏览 EXE 文件'),''),
       ...paths.map(p => new Option(basename(p)+'  ·  '+p,p)));
   } catch {
-    if (request === id) $('running').replaceChildren(new Option('读取失败，请浏览 EXE 文件',''));
+    if (request === id) $('running').replaceChildren(new Option(tr('读取失败，请浏览 EXE 文件'),''));
   }
 }
 
@@ -378,12 +424,12 @@ function openGame(index) {
   const current = config.games[index];
   draftPaths = current ? [...current.paths] : [];
   $('gameName').value = current?.name || '';
-  $('gameTitle').textContent = current ? '管理游戏' : '添加游戏';
-  $('gameTip').textContent = current ? '同一配置可绑定多个程序，按完整路径匹配。'
-    : '请绑定游戏主程序，可添加多个 EXE。新配置会复制全局选择，之后独立保存。'
-      + (!config.automatic ? '保存后切换至指定游戏模式，需手动开启保护。' : '');
+  $('gameTitle').textContent = current ? tr('管理游戏') : tr('添加游戏');
+  $('gameTip').textContent = current ? tr('同一配置可绑定多个程序，按完整路径匹配。')
+    : tr('请绑定游戏主程序，可添加多个 EXE。新配置会复制全局选择，之后独立保存。')
+      + (!config.automatic ? tr('保存后切换至指定游戏模式，需手动开启保护。') : '');
   $('deleteGame').hidden = !current;
-  $('deleteGame').textContent = '删除配置';
+  $('deleteGame').textContent = tr('删除配置');
   drawPaths();
   $('gameDialog').showModal();
   loadApps();
@@ -401,17 +447,17 @@ $('browse').onclick = async () => {
   catch (err) { $('gameError').textContent = String(err); }
 };
 async function saveGames(games,index) {
-  if (await commit({...config,automatic:true,games},index)) {
+  if (await commit({...config,automatic:true,fullscreen:false,games},index)) {
     $('gameDialog').close();
     switchTab('common');
   } else {
-    $('gameError').textContent = $('toast').textContent || '保存失败，请重试';
+    $('gameError').textContent = $('toast').textContent || tr('保存失败，请重试');
   }
 }
 $('deleteGame').onclick = () => {
-  if ($('deleteGame').textContent !== '确认删除') {
-    $('deleteGame').textContent = '确认删除';
-    $('gameError').textContent = '再次点击将删除此配置及其规则，不会删除游戏文件。';
+  if ($('deleteGame').textContent !== tr('确认删除')) {
+    $('deleteGame').textContent = tr('确认删除');
+    $('gameError').textContent = tr('再次点击将删除此配置及其规则，不会删除游戏文件。');
     return;
   }
   const games = config.games.filter((_,i) => i!==draftIndex);
@@ -420,12 +466,12 @@ $('deleteGame').onclick = () => {
 $('saveGame').onclick = () => {
   const name = $('gameName').value.trim();
   if (!name || !draftPaths.length) {
-    $('gameError').textContent = '请填写配置名称并选择至少一个程序';
+    $('gameError').textContent = tr('请填写配置名称并选择至少一个程序');
     return;
   }
   const games = config.games.slice();
   if (games.some((g,i) => draftIndex!==i && g.name.toLowerCase()===name.toLowerCase())) {
-    $('gameError').textContent = '请为每款游戏使用不同的配置名称';
+    $('gameError').textContent = tr('请为每款游戏使用不同的配置名称');
     return;
   }
   const index = draftIndex < 0 ? games.length : draftIndex;
@@ -435,13 +481,13 @@ $('saveGame').onclick = () => {
 
 async function init() {
   try { config = loadConfig(); }
-  catch { notify('无法读取上次选择，已加载默认规则'); }
+  catch { notify(tr('无法读取上次选择，已加载默认规则')); }
   try {
     const state = await invoke('status',{restore:true});
     sync(state);
     if (state.config) config = wire(state.config, list => list.map(idOf));
     ready = true;
-  } catch { notify('未能连接 KeyGuard，请重新启动程序'); }
+  } catch { notify(tr('未能连接 KeyGuard，请重新启动程序')); }
   changeEditor(0);
   renderStatus();
   renderList();
@@ -457,10 +503,10 @@ async function init() {
     try {
       const state = await invoke('status');
       if (pending || !active || started!==revision) return;
-      if (!state.active) notify('保护已解除，本次共拦截 '+state.count+' 次');
+      if (!state.active) notify(en?'Protection off · '+state.count+' blocked':'保护已解除，本次共拦截 '+state.count+' 次');
       sync(state);
       renderStatus();
-    } catch { notify('状态读取失败，请从托盘退出 KeyGuard'); }
+    } catch { notify(tr('状态读取失败，请从托盘退出 KeyGuard')); }
     finally { polling = false; }
   }, 750);
 }

@@ -7,7 +7,10 @@ use std::{
 use windows_sys::{
     w,
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM},
+        Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT},
+        Graphics::Gdi::{
+            ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+        },
         System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
         },
@@ -25,6 +28,8 @@ pub struct Game {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     pub automatic: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
     pub games: Vec<Game>,
     pub selected: Vec<Chord>,
 }
@@ -121,6 +126,54 @@ pub fn foreground() -> Option<(Focus, String)> {
     (Focus::current() == Some(focus)).then(|| (focus, path_key(&path)))
 }
 
+fn covers_monitor(origin: POINT, client: RECT, monitor: RECT) -> bool {
+    origin.x == monitor.left
+        && origin.y == monitor.top
+        && client.right == monitor.right - monitor.left
+        && client.bottom == monitor.bottom - monitor.top
+        && client.right > 0
+        && client.bottom > 0
+}
+
+pub fn fullscreen() -> Option<(Focus, String)> {
+    let focus = Focus::current()?;
+    if focus.pid == std::process::id() {
+        return None;
+    }
+    let hwnd = focus.window as HWND;
+    unsafe {
+        if hwnd == GetDesktopWindow() || hwnd == GetShellWindow() || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        let mut class = [0u16; 128];
+        let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+        if n == 0
+            || matches!(
+                String::from_utf16_lossy(&class[..n as usize]).as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            )
+        {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+        if screen.is_null()
+            || GetMonitorInfoW(screen, &mut info) == 0
+            || GetClientRect(hwnd, &mut client) == 0
+            || ClientToScreen(hwnd, &mut origin) == 0
+            || !covers_monitor(origin, client, info.rcMonitor)
+        {
+            return None;
+        }
+    }
+    (Focus::current() == Some(focus)).then_some((focus, String::new()))
+}
+
 pub struct Binding {
     pub focus: Option<Focus>,
     pub rules: Rules,
@@ -166,8 +219,16 @@ pub async fn browse_exe(window: tauri::Window) -> Result<Option<String>, String>
         let mut dialog = OPENFILENAMEW {
             lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
             hwndOwner: owner as HWND,
-            lpstrFilter: w!("游戏程序 (*.exe)\0*.exe\0"),
-            lpstrTitle: w!("选择游戏主程序"),
+            lpstrFilter: if crate::settings::english() {
+                w!("Game executable (*.exe)\0*.exe\0")
+            } else {
+                w!("游戏程序 (*.exe)\0*.exe\0")
+            },
+            lpstrTitle: if crate::settings::english() {
+                w!("Choose the game executable")
+            } else {
+                w!("选择游戏主程序")
+            },
             lpstrFile: buffer.as_mut_ptr(),
             nMaxFile: buffer.len() as u32,
             Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
@@ -195,6 +256,7 @@ mod tests {
     fn config() -> Config {
         Config {
             automatic: true,
+            fullscreen: false,
             games: vec![
                 Game {
                     name: "A".into(),
@@ -209,6 +271,33 @@ mod tests {
             ],
             selected: vec![],
         }
+    }
+
+    #[test]
+    fn fullscreen_requires_client_area_of_one_monitor() {
+        let screen = RECT {
+            left: -1920,
+            top: 40,
+            right: 0,
+            bottom: 1120,
+        };
+        let client = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let origin = POINT { x: -1920, y: 40 };
+        assert!(covers_monitor(origin, client, screen));
+        assert!(!covers_monitor(
+            origin,
+            RECT {
+                bottom: 1040,
+                ..client
+            },
+            screen
+        ));
+        assert!(!covers_monitor(POINT { x: 0, y: 0 }, client, screen));
     }
 
     #[test]
