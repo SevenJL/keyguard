@@ -46,6 +46,9 @@ function saveConfig(next){
     }
   }
   try{
+    const snapshots=loadSnapshots();
+    // Free space first. Rollback restores history last, after the larger new values are gone.
+    write(snapKey,null);
     if(needsRecovery){
       // Never replace a usable undo snapshot with invalid data or temporary defaults.
       write(damagedKey,localStorage.getItem(storage)??localStorage.getItem(legacyKey));
@@ -54,6 +57,19 @@ function saveConfig(next){
     }
     write(storage,JSON.stringify(next));
     write(consentStorage,null);
+    if(!needsRecovery && JSON.stringify(config)!==JSON.stringify(next)){
+      const before=JSON.stringify(config);
+      snapshots.unshift({at:Date.now(),value:before});
+    }
+    const seen=new Set();
+    const recent=snapshots.filter(s=>!seen.has(s.value)&&seen.add(s.value)).slice(0,10);
+    while(recent.length){
+      try{
+        const encoded=JSON.stringify(recent);
+        if(encoded.length<=2000000){write(snapKey,encoded);break;}
+      }catch{ /* History is optional when storage is full. */ }
+      recent.pop();
+    }
     return rollback;
   }catch{
     rollback();

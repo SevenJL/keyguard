@@ -50,8 +50,8 @@ pub fn candidates() -> impl Iterator<Item = Chord> {
     })
 }
 
-// Low bits select exact modifiers, upper bits opt a rule into subset matching.
-pub type Rules = [u32; 256];
+// Four 16-bit sets per key: exact matches, inclusive matches, double taps and holds.
+pub type Rules = [u64; 256];
 
 pub fn build(chords: &[Chord], flex: &[Chord]) -> Result<Rules, String> {
     let mut rules = compile(chords)?;
@@ -64,14 +64,33 @@ pub fn build(chords: &[Chord], flex: &[Chord]) -> Result<Rules, String> {
     Ok(rules)
 }
 
-fn matching(mask: u32, mods: u8, visible: u8) -> Option<u8> {
+pub fn profile(
+    chords: &[Chord],
+    flex: &[Chord],
+    double: &[Chord],
+    hold: &[Chord],
+) -> Result<Rules, String> {
+    let mut rules = build(chords, flex)?;
+    for (list, shift) in [(double, 32), (hold, 48)] {
+        for c in list {
+            let bits = &mut rules[c.key as usize];
+            if !chords.contains(c) || *bits & ((1u64 << 32 | 1u64 << 48) << c.mods) != 0 {
+                return Err("invalidRule".into());
+            }
+            *bits |= 1u64 << (shift + c.mods);
+        }
+    }
+    Ok(rules)
+}
+
+fn matching(mask: u64, mods: u8, visible: u8) -> Option<u8> {
     if mask == 0 {
         return None;
     }
     if let Some(exact) = [mods, visible].into_iter().find(|m| mask & (1 << m) != 0) {
         return Some(exact);
     }
-    let extra = mask >> 16;
+    let extra = (mask >> 16) & 0xffff;
     if extra == 0 {
         return None;
     }
@@ -125,6 +144,10 @@ impl Keyboard {
             | (u8::from(d[162] || d[163]) * CTRL)
             | (u8::from(d[160] || d[161]) * SHIFT)
             | (u8::from(d[91] || d[92]) * WIN)
+    }
+
+    pub fn hidden_win(&self) -> bool {
+        [LWIN, RWIN].iter().any(|k| self.suppressed[*k as usize])
     }
 
     pub fn take_trigger(&mut self, key: u8) -> bool {

@@ -14,6 +14,13 @@ KeyGuard helps prevent accidental window switches, game exits and Start menu pop
 
 ![KeyGuard in dark mode comparing sample scan data](docs/preview-en.png)
 
+## [v0.5.0](https://github.com/SevenJL/keyguard/releases/tag/v0.5.0) game libraries, exceptions and automatic backups
+
+- Open **Tools → Games** to scan local Steam and Epic manifests. Confirm the EXEs before adding multiple profiles. Each starts with global rules and no gesture exceptions.
+- In **Tools → Exceptions**, choose **Double tap** for Alt + Tab. Release a short tap and press again within 400 ms. **Hold** on Win sends one key press and release when you let go after at least 800 ms. Some games reject synthetic input. Both options are off by default and apply per rule and profile.
+- Check the same panel for overlapping rules, blocked Win combinations, one-time pass priority and registered shortcuts.
+- **Settings → Automatic backups** keeps up to ten distinct previous configurations locally. Stop protection to preview and confirm a restore. Full exports include exceptions and personal paths. Shared rules omit both.
+
 ## [v0.4.1](https://github.com/SevenJL/keyguard/releases/tag/v0.4.1) recovery and background performance
 
 If a saved profile fails validation, choose **Recover profiles** to preview usable games, undo the last change or import a full backup. Recovery requires confirmation and keeps the most recent damaged copy locally. KeyGuard now caches fullscreen exclusions and stops periodic polling when protection is off.
@@ -32,7 +39,7 @@ If a saved profile fails validation, choose **Recover profiles** to preview usab
 
 Download and run [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe). No GitHub account or extraction is required. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing.
 
-**v0.4.1 uses the maintainer's temporary self-signed certificate.** Windows may show an unknown publisher warning. SignPath Foundation did not sign this release. Do not install a root certificate to suppress the warning. [Check the signature](CODE_SIGNING.md#verify-a-download) and compare the output of `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
+**v0.5.0 uses the maintainer's temporary self-signed certificate.** Windows may show an unknown publisher warning. SignPath Foundation did not sign this release. Do not install a root certificate to suppress the warning. [Check the signature](CODE_SIGNING.md#verify-a-download) and compare the output of `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
 
 ## Build from source
 

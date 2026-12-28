@@ -12,6 +12,7 @@
   <script defer src="app.js"></script>
   <script defer src="tools.js"></script>
   <script defer src="recovery.js"></script>
+  <script defer src="features.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -98,7 +99,7 @@
   </main>
   <dialog id="kit">
     <div class="heading"><h2>保护工具</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
-    <nav id="kitNav"><button data-pane="profiles">规则模板</button><button data-pane="scopePane">范围</button><button data-pane="health">诊断</button></nav>
+    <nav id="kitNav"><button data-pane="profiles">规则模板</button><button data-pane="discover">游戏库</button><button data-pane="rulesPane">放行与冲突</button><button data-pane="scopePane">范围</button><button data-pane="health">诊断</button></nav>
     <section id="profiles">
       <h3 id="copyTarget"></h3>
       <p>从模板或现有配置复制规则。可在设置中撤销上一次修改。</p>
@@ -108,6 +109,21 @@
       <p id="copySummary"></p>
       <div class="backup"><button id="merge">合并规则</button><button id="replace">替换规则</button></div>
       <div id="copyReview" hidden><p id="copyDiff"></p><div class="buttons"><button id="cancelCopy">取消</button><button id="confirmCopy">确认应用</button></div></div>
+    </section>
+    <section id="discover" hidden>
+      <h3>Steam · Epic Games</h3>
+      <p>仅读取本地安装信息。请核对主程序，添加后切换到指定游戏模式，沿用全局规则，不复制放行方式。</p>
+      <button id="findGames">扫描游戏库</button>
+      <p id="discoveryStatus" role="status"></p>
+      <div id="candidates"></div>
+      <div class="buttons"><button id="addFound" disabled>添加所选游戏</button></div>
+    </section>
+    <section id="rulesPane" hidden>
+      <h3 id="ruleTarget"></h3>
+      <p>双击时先短按，松开后 400 毫秒内再按。长按 800 毫秒后松开主键触发一次，需保持修饰键不变。</p>
+      <div id="ruleModes"></div>
+      <h3>冲突分析</h3>
+      <div id="conflicts" role="status"></div>
     </section>
     <section id="scopePane" hidden>
       <label class="setting">指定游戏仅全屏时保护<input type="checkbox" id="requireFull"></label>
@@ -170,6 +186,10 @@
     <div class="backup"><button id="export">导出配置</button><button id="import">导入配置</button><input id="file" hidden type="file" accept=".json,application/json"></div>
     <div class="backup space"><button id="share">分享当前规则</button><button id="undo">撤销上次修改</button></div>
     <p>分享文件只包含当前规则，可通过导入应用到当前配置。</p>
+    <h3>自动备份</h3>
+    <p>本机最多保留最近 10 份修改前的配置，含游戏路径。恢复前请解除保护。</p>
+    <select id="backupList" aria-label="自动备份"></select>
+    <div class="backup"><button id="previewHistory">预览备份</button><button id="clearHistory">清空自动备份</button></div>
     <div id="importBox" hidden><p id="importSummary"></p><div id="importDetail"></div><div class="buttons"><button id="cancelImport">取消</button><button id="applyImport">确认替换配置</button></div></div>
     <p id="optionsMsg" role="status"></p>
   </dialog>

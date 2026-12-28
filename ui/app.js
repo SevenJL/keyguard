@@ -57,7 +57,12 @@ function changeEditor(index) {
 function wire(c, convert) {
   const pack = item => {
     const selected=convert(item.selected), flex=convert(item.flex??[]);
-    return {selected,flex};
+    const result={selected,flex};
+    for(const mode of ['double','hold']){
+      const rules=convert(item[mode]??[]);
+      if(rules.length) result[mode]=rules;
+    }
+    return result;
   };
   return {automatic:c.automatic,fullscreen:c.fullscreen===true,games_full:c.games_full===true,
     exclude:c.exclude??[],...pack(c),games:c.games.map(g=>({name:g.name,paths:g.paths,disabled:g.disabled===true,...pack(g)}))};
@@ -226,7 +231,7 @@ function renderList() {
     const row = document.createElement('label');
     row.className = 'row grid';
     const desc = document.createElement('span');
-    desc.textContent = description;
+    desc.textContent = description+modeSuffix(current(),id);
     const tag = document.createElement('span');
     tag.className = 'origin';
     tag.textContent = origin;
@@ -321,6 +326,7 @@ async function update(next, toggle=false) {
   const item=current(c);
   item.selected = [...next];
   item.flex = item.flex.filter(id=>next.has(id));
+  pruneModes(item);
   return commit(c,editing,toggle);
 }
 
@@ -527,7 +533,7 @@ $('saveGame').onclick = () => {
     return;
   }
   const index = draftIndex < 0 ? games.length : draftIndex;
-  games[index] = {name,disabled:!$('enabledGame').checked,flex:[...(games[index]?.flex??config.flex)],paths:[...draftPaths],selected:[...(games[index]?.selected ?? config.selected)]};
+  games[index] = {...games[index],name,disabled:!$('enabledGame').checked,flex:[...(games[index]?.flex??config.flex)],paths:[...draftPaths],selected:[...(games[index]?.selected ?? config.selected)]};
   saveGames(games,index);
 };
 

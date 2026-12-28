@@ -126,7 +126,7 @@ $('confirmCopy').onclick=async()=>{
   // Scope edits made while previewing a template must survive confirmation.
   const next=structuredClone(config);
   for(const {index,selected,flex} of proposal){
-    Object.assign(index<0?next:next.games[index],{selected,flex});
+    pruneModes(Object.assign(index<0?next:next.games[index],{selected,flex}));
   }
   if(await commit(next,editing)){
     $('kit').close();switchTab('chosen');
@@ -167,8 +167,10 @@ for(const b of $('kitNav').children)b.onclick=()=>{
     $(button.dataset.pane).hidden=b!==button;
   }
   $('kitMsg').textContent='';
+  if(b.dataset.pane==='rulesPane')renderRules();
 };
 $('studio').onclick=()=>{
+  resetDiscovery();
   $('copyTarget').textContent=tr('编辑配置')+' · '+currentName();
   sources=[...templates.map(([name,selected,flex])=>({name,selected,flex})),{...config,name:tr('全局')},...config.games];
   $('template').replaceChildren(...sources.map(({name},i)=>new Option(name,String(i))));

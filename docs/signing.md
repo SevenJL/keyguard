@@ -4,7 +4,7 @@
 
 ## 首次启用
 
-v0.4.1 是一次手动发布，使用维护者的临时自签名证书。该标签保留构建与测试，跳过 SignPath 和自动发布。其他正式标签仍按以下流程执行，签名失败不会自动改用自签名。
+v0.4.1 和 v0.5.0 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。其他正式标签仍按以下流程执行，签名失败不会自动改用自签名。
 
 1. 在 [SignPath Foundation](https://signpath.org/apply) 申请开源项目支持。每位维护者均须在 GitHub 和 SignPath 启用多因素认证。项目获批后，按 [GitHub 集成说明](https://docs.signpath.io/trusted-build-systems/github) 在组织中添加 GitHub.com 可信构建系统，绑定 `SevenJL/keyguard`。如需审计日志验证，仅对该仓库授权官方 GitHub App。
 2. 在 SignPath 项目中创建或核对生产签名策略。使用 Foundation 提供的生产证书，每次签名需由 [SevenJL](https://github.com/SevenJL) 人工批准。限制构建来源为本项目的 GitHub 托管运行器和受信任发布标签。CI 凭据只分配提交权限。

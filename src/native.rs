@@ -1,4 +1,5 @@
 use crate::games::{Binding, Focus};
+use crate::gestures::{Pending, Press};
 use crate::keys::{self, Action, Chord, Keyboard};
 use serde::Serialize;
 use std::{
@@ -17,7 +18,10 @@ use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, UnregisterHotKey},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, RegisterHotKey, SendInput, UnregisterHotKey, INPUT, INPUT_0,
+            INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+        },
         WindowsAndMessaging::*,
     },
 };
@@ -91,6 +95,7 @@ impl Controls {
             .collect()
     }
     pub fn arm(&self, enabled: bool, rule: Option<Chord>) {
+        cancel_gestures();
         let value = if enabled && self.remaining() == 0 {
             let id = rule.map_or(0, |c| 1 + 256 * c.mods as u64 + c.key as u64);
             ((self.millis() + 10000) << 16) | id
@@ -168,7 +173,47 @@ pub fn pass_key(key: u8) -> Result<(), String> {
     Ok(())
 }
 
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+pub fn cancel_gestures() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+const REPLAY: usize = 0x4b47484c;
+// Only replay the main key of a physical hold, with the original modifiers still held.
+// Never manufacture modifier presses or expose a general-purpose input command.
+unsafe fn release_hold(p: Press, extended: bool) {
+    // WH_KEYBOARD_LL runs before Windows updates the state of the key being released.
+    let held = |k: i32| k != i32::from(p.key) && GetAsyncKeyState(k) < 0;
+    let mods = u8::from(held(18))
+        | u8::from(held(17)) << 1
+        | u8::from(held(16)) << 2
+        | u8::from(held(91) || held(92)) << 3;
+    if mods != p.mods
+        || GENERATION.load(Ordering::Relaxed) != p.generation
+        || GetForegroundWindow() as usize != p.window
+    {
+        return;
+    }
+    let input = |extra| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: p.key.into(),
+                dwFlags: extra | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 },
+                dwExtraInfo: REPLAY,
+                ..Default::default()
+            },
+        },
+    };
+    let events = [input(0), input(KEYEVENTF_KEYUP)];
+    let size = std::mem::size_of::<INPUT>() as i32;
+    if SendInput(2, events.as_ptr(), size) == 1 {
+        SendInput(1, &events[1], size);
+    }
+}
+
 struct Session {
+    pending: Pending,
     keyboard: Keyboard,
     controls: Arc<Controls>,
 }
@@ -181,6 +226,11 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == 0 && lp != 0 {
         let data = &*(lp as *const KBDLLHOOKSTRUCT);
         if let Ok(key) = u8::try_from(data.vkCode) {
+            let injected = data.flags & LLKHF_INJECTED != 0;
+            if injected && data.dwExtraInfo == REPLAY {
+                return CallNextHookEx(null_mut(), code, wp, lp);
+            }
+            let mut replay = None;
             let block = SESSION.with(|state| {
                 let Ok(mut guard) = state.try_borrow_mut() else {
                     return false;
@@ -217,11 +267,31 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     s.controls.arm(s.controls.once_remaining() == 0, None);
                     return true;
                 }
+                let eligible = active.is_some() && !injected;
+                if !eligible {
+                    s.pending = Pending::None
+                }
+                let mods = s.keyboard.modifiers();
+                let press = |mods| Press {
+                    key,
+                    mods,
+                    window: GetForegroundWindow() as usize,
+                    generation: GENERATION.load(Ordering::Relaxed),
+                };
                 let rules = active.map_or(&[0; 256], |b| &b.rules);
                 match s.keyboard.event(rules, key, up) {
                     Action::Block => {
                         if let Some(hit) = s.keyboard.hit {
-                            if s.controls.consume(hit) {
+                            let once = s.controls.consume(hit);
+                            let can_gesture =
+                                eligible && (hit.key == keys::LWIN || !s.keyboard.hidden_win());
+                            let double = if !once && can_gesture {
+                                s.pending.start(rules, hit, press(mods), data.time)
+                            } else {
+                                s.pending = Pending::None;
+                                false
+                            };
+                            if once || double {
                                 s.keyboard.allow_press(key);
                                 return false;
                             }
@@ -233,14 +303,28 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         }
                         true
                     }
-                    Action::Repeat => true,
-                    Action::Pass => false,
+                    Action::Repeat => {
+                        if up && !matches!(s.pending, Pending::None) {
+                            let p = press(s.keyboard.modifiers());
+                            if s.pending.release(p, data.time) {
+                                replay = Some(p)
+                            }
+                        }
+                        true
+                    }
+                    Action::Pass => {
+                        s.pending.interrupt(key);
+                        false
+                    }
                     Action::Stop => {
                         PostQuitMessage(0);
                         true
                     }
                 }
             });
+            if let Some(p) = replay {
+                release_hold(p, data.flags & LLKHF_EXTENDED != 0);
+            }
             if block {
                 return 1;
             }
@@ -277,6 +361,7 @@ impl Worker {
                 let held = std::array::from_fn(|i| GetAsyncKeyState(i as i32) < 0);
                 SESSION.set(Some(Session {
                     keyboard: Keyboard::new(held),
+                    pending: Pending::default(),
                     controls: shared,
                 }));
                 let handle =

@@ -23,6 +23,18 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 *预览使用示例配置和扫描数据。实际结果取决于 Windows 和正在运行的软件。*
 
+## [v0.5.0](https://github.com/SevenJL/keyguard/releases/tag/v0.5.0) 游戏库、按键放行和自动备份
+
+| 想做什么 | 在哪里设置 |
+| --- | --- |
+| 一次添加多款游戏 | 「工具 → 游戏库」扫描 Steam 和 Epic 本地安装清单，核对 EXE 后勾选添加。 |
+| 偶尔需要 Alt + Tab | 在「工具 → 放行与冲突」为这条规则选择「双击放行」。短按松开后 400 毫秒内再按一次。 |
+| 长按 Win 打开开始菜单 | 给 Win 选择「长按放行」。按住至少 800 毫秒，松开时触发一次。 |
+| 找出相互影响的规则 | 在同一页查看包含匹配重叠、单独拦截 Win 的影响、放行键优先级和本机占用提示。 |
+| 恢复误改的配置 | 「设置 → 自动备份」最多保留最近 10 份不同的旧配置。解除保护后预览并确认恢复。 |
+
+双击、长按按配置和规则分别启用，升级后默认保持原拦截方式。长按通过 Windows 发送一次主键按下和松开，部分游戏可能忽略。详见[操作指南](docs/usage.md#按规则放行与冲突分析)。
+
 ## [v0.4.1](https://github.com/SevenJL/keyguard/releases/tag/v0.4.1) 配置恢复与后台优化
 
 遇到配置异常，点击「恢复配置」即可预览可用游戏或导入完整备份。只有确认后才会替换原配置，并在本机保留最近一份异常原文。详见[恢复步骤](docs/usage.md#配置异常时如何恢复)。关闭保护后停止定时轮询，开启全屏保护时复用排除路径缓存。
@@ -42,7 +54,7 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 在 Windows x64 上，下载 [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe) 后直接运行，无需登录 GitHub 或解压。若系统缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，请先安装。
 
-**v0.4.1 使用维护者的临时自签名证书，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
+**v0.5.0 使用维护者的临时自签名证书，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
 
 ## 从源码构建
 

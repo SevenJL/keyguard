@@ -53,7 +53,7 @@ $('tryRule').onclick = async () => {
     const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(current()?.flex??[]).map(chord)});
     if (serial!==testSerial || idOf(customKey())!==idOf(entry)) return;
     const hit=outcome?.main??(outcome?.key?outcome:null);
-    const result=hit ? tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ') : tr('预计放行')+' · '+names[entry.key];
+    const result=hit ? tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ')+modeSuffix(current(),idOf(hit)) : tr('预计放行')+' · '+names[entry.key];
     $('testResult').textContent=[currentName(),outcome?.win?tr('Win 被拦截'):'',result].filter(Boolean).join(' · ');
     $('testResult').classList.toggle('hit',Boolean(hit||outcome?.win));
   } catch { $('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
@@ -138,7 +138,11 @@ function validateBackup(data) {
     }
   }
   const out=wire(c,rules);
-  for(const part of [out,...out.games]) check(part.flex.every(id=>part.selected.includes(id)&&id!=='0:91'));
+  for(const part of [out,...out.games]){
+    check(part.flex.every(id=>part.selected.includes(id)&&id!=='0:91'));
+    const modes=[...part.double??[],...part.hold??[]];
+    check(modes.length===new Set(modes).size && modes.every(id=>part.selected.includes(id)));
+  }
   return out;
 }
 let staged=null, importSerial=0;
@@ -174,7 +178,7 @@ async function stageBackup(source,undo=false,salvage=false){
     if(shared){
       if(needsRecovery)throw Error('Full backup required');
       const copy=structuredClone(config);
-      Object.assign(current(copy),{selected:data.selected,flex:data.flex??[]});
+      Object.assign(current(copy),{selected:data.selected,flex:data.flex??[],double:[],hold:[]});
       data.config=copy;
       data.format='keyguard-2';
     }
@@ -193,7 +197,7 @@ async function stageBackup(source,undo=false,salvage=false){
     if(!shared) $('importDetail').append([c.games_full?tr('仅全屏'):'',...c.exclude.map(v=>'− '+v)].filter(Boolean).join('\n'));
     for (const item of parts) {
       const line=document.createElement('div');
-      const ruleNames=item.selected.map(id=>keysOf(id).join('+')+(item.flex.includes(id)?' ('+tr('包含匹配')+')':'')).join(', ');
+      const ruleNames=item.selected.map(id=>keysOf(id).join('+')+modeSuffix(item,id)+(item.flex.includes(id)?' ('+tr('包含匹配')+')':'')).join(', ');
       line.textContent=[(item.disabled?'⏸ ':'')+item.name+' · '+item.selected.length,...item.paths,ruleNames].join('\n');
       $('importDetail').append(line);
     }
@@ -299,6 +303,7 @@ async function startup(enabled){
 $('settings').onclick=()=>{
   reportOption('');
   showRecovery();
+  showSnapshots();
   $('autoGames').disabled=true;
   $('options').showModal();
   startup();

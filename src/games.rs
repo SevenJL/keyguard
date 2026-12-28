@@ -1,4 +1,4 @@
-use crate::keys::{build, Chord, Rules};
+use crate::keys::{profile, Chord, Rules};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,6 +25,10 @@ pub struct Game {
     pub disabled: bool,
     #[serde(default)]
     pub flex: Vec<Chord>,
+    #[serde(default)]
+    pub double: Vec<Chord>,
+    #[serde(default)]
+    pub hold: Vec<Chord>,
     pub paths: Vec<String>,
     pub selected: Vec<Chord>,
 }
@@ -37,6 +41,10 @@ pub struct Config {
     pub games: Vec<Game>,
     #[serde(default)]
     pub flex: Vec<Chord>,
+    #[serde(default)]
+    pub double: Vec<Chord>,
+    #[serde(default)]
+    pub hold: Vec<Chord>,
     #[serde(default)]
     pub exclude: Vec<String>,
     #[serde(default)]
@@ -97,8 +105,12 @@ impl Config {
         let mut seen = BTreeSet::new();
         let mut exclusions = BTreeSet::new();
         check_paths(&self.exclude, &mut exclusions)?;
-        if !self.selected.is_empty() || !self.flex.is_empty() {
-            build(&self.selected, &self.flex)?;
+        if !self.selected.is_empty()
+            || !self.flex.is_empty()
+            || !self.double.is_empty()
+            || !self.hold.is_empty()
+        {
+            profile(&self.selected, &self.flex, &self.double, &self.hold)?;
         }
         for game in &self.games {
             if game.name.trim().is_empty()
@@ -110,8 +122,12 @@ impl Config {
                 return Err("invalidGame".into());
             }
             check_paths(&game.paths, &mut seen)?;
-            if !game.selected.is_empty() || !game.flex.is_empty() {
-                build(&game.selected, &game.flex)?;
+            if !game.selected.is_empty()
+                || !game.flex.is_empty()
+                || !game.double.is_empty()
+                || !game.hold.is_empty()
+            {
+                profile(&game.selected, &game.flex, &game.double, &game.hold)?;
             }
         }
         Ok(exclusions)
@@ -123,7 +139,7 @@ impl Config {
             if game.disabled || game.selected.is_empty() {
                 continue;
             }
-            let rules = build(&game.selected, &game.flex)?;
+            let rules = profile(&game.selected, &game.flex, &game.double, &game.hold)?;
             for raw in &game.paths {
                 targets.insert(path_key(raw), (game.name.clone(), rules));
             }
@@ -406,6 +422,8 @@ mod tests {
                 Game {
                     disabled: false,
                     flex: vec![],
+                    double: vec![],
+                    hold: vec![],
                     name: "A".into(),
                     paths: vec![r"C:\A\Game.exe".into(), r"C:\A\client.exe".into()],
                     selected: vec![Chord { mods: 1, key: 9 }],
@@ -413,6 +431,8 @@ mod tests {
                 Game {
                     disabled: false,
                     flex: vec![],
+                    double: vec![],
+                    hold: vec![],
                     name: "B".into(),
                     paths: vec![r"D:\B\Game.exe".into()],
                     selected: vec![Chord { mods: 0, key: 20 }],

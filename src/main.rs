@@ -2,7 +2,9 @@
 
 mod capture;
 mod games;
+mod gestures;
 mod keys;
+mod library;
 mod native;
 mod settings;
 
@@ -203,7 +205,7 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
                 String::new(),
                 (
                     "fullscreen".into(),
-                    keys::build(&config.selected, &config.flex)?,
+                    keys::profile(&config.selected, &config.flex, &config.double, &config.hold)?,
                 ),
             )]),
             None,
@@ -214,7 +216,7 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
             Some(Binding {
                 focus: None,
                 bucket: None,
-                rules: keys::build(&config.selected, &config.flex)?,
+                rules: keys::profile(&config.selected, &config.flex, &config.double, &config.hold)?,
             }),
         )
     };
@@ -345,6 +347,7 @@ unsafe extern "system" fn focus_changed(
     _: u32,
     _: u32,
 ) {
+    native::cancel_gestures();
     wake();
 }
 
@@ -549,6 +552,7 @@ fn main() {
             protect,
             stop,
             scan,
+            library::discover_games,
             games::running_apps,
             games::browse_exe
         ])

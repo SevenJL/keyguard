@@ -41,7 +41,7 @@ jobs:
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          foreach ($test in 'ui','tools','studio','recovery') {
+          foreach ($test in 'ui','tools','studio','recovery','features') {
             node "tests/$test.cjs"
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
@@ -76,9 +76,9 @@ jobs:
 
   sign:
     needs: windows
-    # v0.4.1 is a one-time, manually self-signed release. Keep its build checks
+    # v0.5.0 is a one-time, manually self-signed release. Keep its build checks
     # and skip both SignPath and the dependent publication job for this tag only.
-    if: github.repository == 'SevenJL/keyguard' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.4.1' && !github.event.deleted
+    if: github.repository == 'SevenJL/keyguard' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.5.0' && !github.event.deleted
     runs-on: windows-latest
     environment: signpath
     timeout-minutes: 300

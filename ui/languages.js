@@ -180,6 +180,20 @@ const japanese={
   "状态读取失败，请从托盘退出 KeyGuard": "接続できません。トレイから終了してください"
 };
 const additions={
+'游戏库':['Games','ゲーム'],
+'放行与冲突':['Exceptions','例外と競合'],
+'仅读取本地安装信息。请核对主程序，添加后切换到指定游戏模式，沿用全局规则，不复制放行方式。':['Reads local installs only. Check each executable. Adding switches to game mode and copies global rules without exceptions.','ローカル情報のみ参照します。実行ファイルを確認してください。追加後はゲーム指定に切り替え、例外を除く全体ルールをコピーします。'],
+'扫描游戏库':['Scan libraries','ライブラリを検索'],
+'添加所选游戏':['Add selected games','選択したゲームを追加'],
+'双击时先短按，松开后 400 毫秒内再按。长按 800 毫秒后松开主键触发一次，需保持修饰键不变。':['Double tap within 400 ms of releasing a short tap. Hold for 800 ms and release the main key to trigger once. Keep modifiers held.','短く押して離し、400 ms 以内に再度押します。長押しは 800 ms 後に主キーを離すと一度だけ動作します。修飾キーは押したままにしてください。'],
+'冲突分析':['Conflict analysis','競合の分析'],
+'自动备份':['Automatic backups','自動バックアップ'],
+'本机最多保留最近 10 份修改前的配置，含游戏路径。恢复前请解除保护。':['Up to 10 previous profiles including game paths are kept locally. Stop protection before restoring.','ゲームのパスを含む変更前の設定を最大 10 件保存します。復元前に保護を停止してください。'],
+'预览备份':['Preview backup','プレビュー'],
+'清空自动备份':['Clear backups','自動バックアップを消去'],
+'双击放行':['Double tap','二度押し'],
+'长按放行':['Hold','長押し'],
+'始终拦截':['Always block','常に遮断'],
   "恢复配置":["Recover profiles","設定を復元"],
   "配置异常，请先恢复配置":["Saved profiles need recovery before protection can start.","保存した設定を復元してから保護を開始してください。"],
   "上次配置未通过校验，已暂停自动启动保护。请预览可用配置、撤销上次修改或导入完整备份。确认后保留一份异常原文。":["Protection will not start automatically. Preview usable profiles, undo the last edit or import a full backup. The last damaged copy is kept locally after confirmation.","設定を読み込めないため、自動保護は停止中です。有効な設定の確認、前回の変更の取り消し、またはバックアップの復元を選んでください。復元後も元のデータを 1 件保存します。"],
