@@ -6,6 +6,8 @@
 
 KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 桌面工具。开局前，勾选容易误按的快捷键，点击 **开启保护**，就能减少误切桌面、弹出开始菜单或关闭游戏窗口的情况。
 
+**[直接下载 KeyGuard v0.1.0 · Windows x64（EXE）](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/KeyGuard-windows-x64.exe)** · [版本说明](https://github.com/SevenJL/keyguard/releases/tag/v0.1.0) · [SHA-256 校验文件](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/SHA256SUMS.txt)
+
 > [!IMPORTANT]
 > 保护会影响当前桌面上的所有应用。按 **Ctrl + Shift + F11** 可紧急解除，也可以右键托盘盾牌图标，选择 **立即解除保护**。最小化会继续运行，关闭窗口会退出程序。
 
@@ -15,10 +17,13 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 桌面工具。开局�
 
 ## 获取和运行
 
-需要 Windows x64 和 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。
+在 Windows x64 上，下载 [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/KeyGuard-windows-x64.exe) 后直接运行，无需登录 GitHub 或解压。若系统缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，请先安装。
 
-- **下载自动构建版本**。登录 GitHub，打开 [Windows CI](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml)，选择 `main` 分支上成功的构建，在 **Artifacts** 下载 `KeyGuard-windows-x64`。解压后运行 `keyguard.exe`。这些构建未经代码签名，有保留期限。
-- **从源码构建**。安装 [Rust MSVC 工具链](https://rustup.rs/) 和 [Visual Studio C++ 生成工具](https://visualstudio.microsoft.com/visual-cpp-build-tools/)，勾选「使用 C++ 的桌面开发」及 Windows SDK。在 PowerShell 里执行以下命令。
+此版本未经代码签名。可在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/tag/v0.1.0)上的 SHA-256 值比对。
+
+## 从源码构建
+
+安装 [Rust MSVC 工具链](https://rustup.rs/) 和 [Visual Studio C++ 生成工具](https://visualstudio.microsoft.com/visual-cpp-build-tools/)，勾选「使用 C++ 的桌面开发」及 Windows SDK。在 PowerShell 里执行以下命令。
 
 ```powershell
 git clone https://github.com/SevenJL/keyguard.git

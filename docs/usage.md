@@ -58,4 +58,4 @@
 
 ### 为什么找不到下载文件？
 
-在 [Windows CI](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 中选择 `main` 分支上成功完成的 push 或手动运行。拉取请求只执行验证，不提供下载。登录 GitHub 后可下载保留期内的构建产物。也可以按照 [首页](../README.md) 的命令在本地编译。
+可以[直接下载 Windows x64 正式版](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/KeyGuard-windows-x64.exe)，无需登录 GitHub。也可以打开 [Releases](https://github.com/SevenJL/keyguard/releases)，在对应版本的 **Assets** 下选择 `KeyGuard-windows-x64.exe`。带有 “Source code” 字样的压缩包仅包含源码。
