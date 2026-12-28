@@ -110,7 +110,8 @@ jobs:
           [下载 Windows x64 EXE](https://github.com/$GH_REPO/releases/download/$TAG/$exe) · [使用指南](https://github.com/$GH_REPO/blob/$TAG/docs/usage.md)
 
           下载后直接运行，需要 WebView2 运行时。此版本未经代码签名。
-          保护对当前桌面全局生效，按 **Ctrl + Shift + F11** 可紧急解除。
+          支持全局和指定游戏两种模式。点击「添加游戏」可为游戏主程序配置独立规则，开启后随前台窗口自动切换。
+          按 **Ctrl + Shift + F11** 可紧急解除。详情见[更新记录](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)。
 
           SHA-256
 

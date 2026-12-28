@@ -1,4 +1,5 @@
-use crate::keys::{self, Action, Chord, Keyboard, Rules};
+use crate::games::{Binding, Focus};
+use crate::keys::{self, Action, Chord, Keyboard};
 use serde::Serialize;
 use std::{
     cell::RefCell,
@@ -54,7 +55,7 @@ pub fn probe() -> Result<Scan, String> {
 }
 
 pub struct Controls {
-    pub rules: RwLock<Rules>,
+    pub binding: RwLock<Option<Binding>>,
     pub count: AtomicU64,
 }
 
@@ -79,9 +80,12 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     return false;
                 };
                 let up = data.flags & LLKHF_UP != 0;
-                let rules = s.controls.rules.try_read();
-                let empty = [0; 256];
-                let rules = rules.as_deref().unwrap_or(&empty);
+                let binding = s.controls.binding.try_read().ok();
+                let rules = binding
+                    .as_deref()
+                    .and_then(Option::as_ref)
+                    .filter(|b| b.applies(Focus::current))
+                    .map_or(&[0; 256], |b| &b.rules);
                 match s.keyboard.event(rules, key, up) {
                     Action::Block => {
                         s.controls.count.fetch_add(1, Ordering::Relaxed);
@@ -110,9 +114,9 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(rules: Rules) -> Result<Self, String> {
+    pub fn start(binding: Option<Binding>) -> Result<Self, String> {
         let controls = Arc::new(Controls {
-            rules: RwLock::new(rules),
+            binding: RwLock::new(binding),
             count: AtomicU64::new(0),
         });
         let shared = controls.clone();
@@ -203,7 +207,7 @@ mod tests {
 
     #[test]
     fn start_and_remove_empty_hook() {
-        let worker = Worker::start([0; 256]).unwrap();
+        let worker = Worker::start(None).unwrap();
         assert!(worker.active());
         worker.stop().unwrap();
     }

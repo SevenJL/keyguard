@@ -1,9 +1,10 @@
 #![windows_subsystem = "windows"]
 
+mod games;
 mod keys;
 mod native;
 
-use keys::Chord;
+use games::{Binding, Config, Focus, Targets};
 use native::Worker;
 use serde::Serialize;
 use std::sync::{atomic::Ordering, Mutex};
@@ -24,26 +25,77 @@ use windows_sys::{
 #[derive(Default)]
 struct Guard {
     worker: Option<Worker>,
-    selected: Vec<Chord>,
+    config: Config,
+    targets: Targets,
+    matched: Option<(Focus, String)>,
 }
 
 #[derive(Serialize)]
 struct Status {
     active: bool,
     count: u64,
-    selected: Vec<Chord>,
+    game: Option<String>,
+    config: Option<Config>,
 }
 
 impl Guard {
-    fn status(&self) -> Status {
+    fn active(&self) -> bool {
+        self.worker.as_ref().is_some_and(Worker::active)
+    }
+
+    fn status(&self, restore: bool) -> Status {
         Status {
-            active: self.worker.as_ref().is_some_and(Worker::active),
+            active: self.active(),
             count: self
                 .worker
                 .as_ref()
                 .map_or(0, |w| w.controls.count.load(Ordering::Relaxed)),
-            selected: self.selected.clone(),
+            game: self
+                .matched
+                .as_ref()
+                .filter(|_| self.active())
+                .map(|(_, name)| name.clone()),
+            config: (restore && self.active()).then(|| self.config.clone()),
         }
+    }
+
+    fn refresh(&mut self, foreground: Option<(Focus, String)>) {
+        if !self.config.automatic || !self.active() {
+            return;
+        }
+        let hit = foreground.and_then(|(focus, path)| {
+            self.targets
+                .get(&path)
+                .map(|(name, rules)| (focus, name, rules))
+        });
+        let next = hit.map(|(f, name, _)| (f, name.clone()));
+        if self.matched != next {
+            let binding = hit.map(|(f, _, rules)| Binding {
+                focus: Some(f),
+                rules: *rules,
+            });
+            *self
+                .worker
+                .as_ref()
+                .unwrap()
+                .controls
+                .binding
+                .write()
+                .unwrap() = binding;
+            self.matched = next;
+        }
+    }
+
+    fn tray_label(&self) -> String {
+        if !self.active() {
+            return "未开启".into();
+        }
+        if !self.config.automatic {
+            return "全局保护中".into();
+        }
+        self.matched
+            .as_ref()
+            .map_or_else(|| "等待游戏".into(), |(_, name)| format!("保护中 · {name}"))
     }
 
     fn stop(&self) -> Result<(), String> {
@@ -57,30 +109,74 @@ impl Guard {
 type Shared = Mutex<Guard>;
 
 #[tauri::command]
-fn status(state: State<'_, Shared>) -> Status {
-    state.lock().unwrap().status()
+fn status(state: State<'_, Shared>, restore: Option<bool>) -> Status {
+    state.lock().unwrap().status(restore.unwrap_or(false))
 }
 
 #[tauri::command]
-fn protect(state: State<'_, Shared>, selected: Vec<Chord>, start: bool) -> Result<Status, String> {
-    let rules = keys::compile(&selected)?;
+fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Status, String> {
+    let (targets, binding) = if config.automatic {
+        (config.targets()?, None)
+    } else {
+        (
+            Targets::new(),
+            Some(Binding {
+                focus: None,
+                rules: keys::compile(&config.selected)?,
+            }),
+        )
+    };
     let mut guard = state.lock().unwrap();
     if let Some(w) = guard.worker.as_ref().filter(|w| w.active()) {
-        *w.controls.rules.write().unwrap() = rules;
+        *w.controls.binding.write().unwrap() = binding;
     } else if start {
-        guard.worker = Some(Worker::start(rules)?);
+        guard.worker = Some(Worker::start(binding)?);
     } else {
-        return Ok(guard.status());
+        return Ok(guard.status(false));
     }
-    guard.selected = selected;
-    Ok(guard.status())
+    guard.matched = None;
+    guard.config = config;
+    guard.targets = targets;
+    Ok(guard.status(false))
 }
 
 #[tauri::command]
 fn stop(state: State<'_, Shared>) -> Result<Status, String> {
     let guard = state.lock().unwrap();
     guard.stop()?;
-    Ok(guard.status())
+    Ok(guard.status(false))
+}
+
+// Runs independently of WebView timer throttling when KeyGuard is minimized.
+fn watch(app: AppHandle, label: MenuItem<tauri::Wry>) {
+    let state = app.state::<Shared>();
+    let mut previous = String::new();
+    loop {
+        let monitoring = {
+            let guard = state.lock().unwrap();
+            guard.active() && guard.config.automatic
+        };
+        let foreground = monitoring.then(games::foreground).flatten();
+        let message = {
+            let mut guard = state.lock().unwrap();
+            if monitoring {
+                guard.refresh(foreground);
+            }
+            guard.tray_label()
+        };
+        if message != previous {
+            let _ = label.set_text(&message);
+            if let Some(tray) = app.tray_by_id("guard") {
+                let _ = tray.set_tooltip(Some(format!("KeyGuard · {message}")));
+            }
+            previous = message;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if monitoring {
+            120
+        } else {
+            300
+        }));
+    }
 }
 
 #[tauri::command]
@@ -121,19 +217,33 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Shared::default())
-        .invoke_handler(tauri::generate_handler![status, protect, stop, scan])
+        .invoke_handler(tauri::generate_handler![
+            status,
+            protect,
+            stop,
+            scan,
+            games::running_apps,
+            games::browse_exe
+        ])
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "打开 KeyGuard", true, None::<&str>)?;
             let disable = MenuItem::with_id(app, "stop", "立即解除保护", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &disable, &quit])?;
-            TrayIconBuilder::new()
+            let label = MenuItem::with_id(app, "state", "未开启", false, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&label, &open, &disable, &quit])?;
+            TrayIconBuilder::with_id("guard")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("KeyGuard · 快捷键防误触")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
-                    if matches!(e, TrayIconEvent::Click { .. }) {
+                    if matches!(
+                        e,
+                        TrayIconEvent::Click {
+                            button: tauri::tray::MouseButton::Left,
+                            ..
+                        }
+                    ) {
                         show(tray.app_handle());
                     }
                 })
@@ -148,6 +258,10 @@ fn main() {
                     _ => {}
                 })
                 .build(app)?;
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("keyguard-focus".into())
+                .spawn(move || watch(handle, label))?;
             Ok(())
         })
         .on_window_event(|window, e| {

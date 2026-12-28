@@ -84,3 +84,31 @@ select{display:block;width:100%;height:38px;border:1px solid #cedad8;border-radi
 #toast{position:fixed;bottom:40px;left:50%;transform:translateX(-50%);background:#17342f;border-radius:9px;padding:11px 18px;color:white;box-shadow:0 4px 12px #172d2330;font-size:13px;z-index:3}
 @media(max-width:820px){.hero:after{background-position:right -14px center;background-size:auto 85%}.toolbar{gap:6px;padding:0 16px}nav{gap:16px}.grid{padding:0 19px}.tools{margin:10px 16px}.escape{margin-left:13px}.hero{padding-left:23px}}
 @media(max-height:660px){header{height:52px}main{margin-top:12px}.hero{padding-top:15px;padding-bottom:15px}#summary{margin:4px 0 12px}.toolbar{height:50px}.panel{margin-top:12px}.tools{margin-block:9px}footer{height:34px}.row{min-height:47px}}
+[hidden]{display:none!important}
+.scope,.modes,#editor,.pathItem{display:flex;align-items:center}
+.scope{flex:none;margin-top:16px;gap:15px}
+.modes{padding:3px;background:#e6edeb;border-radius:10px}
+.modes button{height:30px;padding:0 16px;background:transparent;color:#566c65;border:none}
+.modes button[aria-pressed=true]{background:#fff;color:#076448;font-weight:650;box-shadow:0 1px 4px #17251819}
+#globalTip,#editor label{font-size:13px;color:#556964;white-space:nowrap}
+#newGame{margin-left:auto;color:#12654f}
+#editor{gap:10px;min-width:0}
+#profile{margin:0;width:clamp(145px,25vw,290px);height:35px;text-overflow:ellipsis}
+#editor button{flex:none}
+.scope+.panel{margin-top:13px}
+.waiting #state{color:#ffe2a4;background:#ffc8551b}
+.waiting #state:before{background:#ffce7f;box-shadow:none}
+#summary{max-width:56%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gameDialog{width:475px;max-height:90vh;overflow-y:auto}
+#gameName,#running{width:100%;height:38px;border:1px solid #cedad8;border-radius:7px;margin:7px 0 10px;padding:0 9px}
+#gameDialog .heading+select{margin-top:2px}
+#gameDialog .quiet{color:var(--green)}
+#paths{max-height:145px;overflow:auto;padding:6px 11px;background:#f4f8f7;border-radius:8px;font-size:12px;color:#566460;line-height:1.6}
+.pathItem{gap:8px;overflow-wrap:anywhere}
+.pathItem span{user-select:text}
+.pathItem+.pathItem{border-top:1px solid var(--line)}
+#deleteGame{color:#a53931;margin-right:auto}
+#gameError{color:#a53931;margin:5px 0 0}
+#saveGame{background:#17342e;color:white}
+@media(max-width:820px){.scope{gap:9px}#editor{gap:7px}.modes button{padding:0 12px}#globalTip{font-size:12px}}
+@media(max-height:660px){.scope,.scope+.panel{margin-top:9px}.modes button{height:26px}#profile,.scope button{height:30px}}
