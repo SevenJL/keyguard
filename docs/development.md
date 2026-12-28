@@ -1,0 +1,61 @@
+# 开发与测试
+
+[首页](../README.md) · [贡献指南](../CONTRIBUTING.md)
+
+## 本地构建
+
+项目根目录同时包含 `Cargo.toml` 和 `tauri.conf.json`。使用 Windows x64、稳定版 Rust MSVC、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。详见 [Tauri 环境准备](https://v2.tauri.app/start/prerequisites/)。
+
+```powershell
+rustup show active-toolchain
+rustup component add rustfmt clippy
+cargo run --locked
+```
+
+默认启用 `custom-protocol`，Tauri 直接嵌入 `ui/`。修改前端后需要重新构建并启动程序。若观察到旧界面，先退出正在运行的 KeyGuard 实例，单实例保护会把第二次启动转到原窗口。
+
+## 代码结构
+
+| 路径 | 职责 |
+| --- | --- |
+| [src/main.rs](../src/main.rs) | Tauri 命令、单实例判断、窗口事件与托盘菜单。 |
+| [src/keys.rs](../src/keys.rs) | 校验组合、生成候选、编译规则、跟踪按下和释放。 |
+| [src/native.rs](../src/native.rs) | 调用 Win32 接口探测注册状态，在专用消息线程安装和卸载钩子。 |
+| [ui/app.js](../ui/app.js) | 预设、搜索过滤、选择持久化、状态同步。 |
+| [ui/index.html](../ui/index.html)、[ui/style.css](../ui/style.css) | 桌面界面、帮助和组合键选择器。 |
+| [tauri.conf.json](../tauri.conf.json) | 窗口参数、静态资源和内容安全策略。 |
+
+## 扫描和保护是两条独立路径
+
+**扫描**。`scan` 在短生命周期线程中依次调用 [RegisterHotKey](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey)。每项成功后立即注销。错误码 1409 表示热键已经注册，其他注册错误计入无法判断。注销失败会中止扫描。扫描不会模拟按键。候选集排除了 F12、单独的 Win 和保留的恢复组合。
+
+**保护**。`protect` 校验选择并生成按虚拟键码索引的位表。`mods` 使用 Alt = 1、Ctrl = 2、Shift = 4、Win = 8。每个键对应 16 种修饰键组合。例如 Alt + Tab 使用 `key = 9`、`mods = 1`。Win 单键规则对左右 Win 都生效。
+
+`Worker` 在专用线程安装 [WH_KEYBOARD_LL 钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc)。回调尝试读取当前规则，对已经拦截的按键同时处理长按和松开事件。长按重复不重复计数。更新规则期间若暂时获取不到读锁，会用空规则处理该次事件，避免等待界面线程。
+
+**停止**。`stop` 请求工作线程退出。紧急解除组合直接通知当前消息循环退出。界面在保护开启时轮询 `status`，因此托盘解除后可能稍晚才刷新显示。
+
+**数据**。前端把选择编码为 `mods:key`，保存在 WebView2 的 `localStorage`，键名为 `keyguard.selection.v1`。按键按下状态、已拦截状态和本轮计数只在内存中维护。修改键码支持范围时，要同步检查 Rust 的 `Chord::allowed` 和前端的 `names`、`invalid`。
+
+## 验证修改
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+cargo build --release --locked
+```
+
+可选的 `node --check ui/app.js` 只检查 JavaScript 语法。自动构建使用 [Windows CI](../.github/workflows/windows.yml)，可执行文件位于 `target\release\keyguard.exe`。
+
+原生测试会短暂注册 Ctrl + Alt + Shift + F24 并验证释放，还会安装和卸载一次空规则钩子。请在空闲的 Windows 桌面运行。若该组合已被其他软件占用，可先使用 `cargo test --release --locked keys::tests` 验证纯规则逻辑，并在报告中注明跳过了原生测试。
+
+涉及交互的变更请额外核对以下流程。
+
+- 在保护关闭时改选规则，重启后选择仍在，保护仍关闭。
+- 按 [单条规则示例](usage.md) 测试拦截、计数、紧急解除和恢复。
+- 保护中取消最后一项，确认状态变回「未开启」。
+- 分别验证最小化、托盘解除、关闭窗口后的行为。
+- 重新扫描后，核对已选规则没有丢失。
+
+自动测试覆盖规则逻辑和部分 Win32 调用，无法替代特定游戏或输入设备上的兼容性测试。

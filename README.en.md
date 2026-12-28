@@ -1,0 +1,50 @@
+# KeyGuard for Windows
+
+[![Windows CI](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml)
+[MIT](LICENSE) · [简体中文](README.md)
+
+KeyGuard helps prevent accidental window switches, game exits and Start menu pop-ups. It is a Windows desktop app built with Rust and Tauri 2. The interface is in Simplified Chinese.
+
+> [!IMPORTANT]
+> Protection applies to **all applications on the current desktop**. Press **Ctrl + Shift + F11** to stop it, or right-click the shield in the system tray and choose **立即解除保护**. Minimizing keeps protection running. Closing the window exits the app.
+
+![KeyGuard with protection off and four presets selected, using sample scan data](docs/preview.png)
+
+## Run on Windows x64
+
+Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing. Sign in to GitHub, open [Windows CI](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) and select a successful run on `main`. Download the **KeyGuard-windows-x64** artifact, extract it and run `keyguard.exe`. CI artifacts are unsigned and expire.
+
+To build locally, install [Rust with the MSVC toolchain](https://rustup.rs/), the [Desktop development with C++ workload and Windows SDK](https://visualstudio.microsoft.com/visual-cpp-build-tools/), and Git. The UI is bundled at compile time. No Node.js or Tauri CLI is required.
+
+```powershell
+git clone https://github.com/SevenJL/keyguard.git
+cd keyguard
+cargo build --release --locked
+.\target\release\keyguard.exe
+```
+
+## Quick start
+
+| Control | Action |
+| --- | --- |
+| 常用快捷键 | Review the 24 presets. The first launch selects both Windows keys, Alt + Tab, Alt + F4 and Ctrl + Esc. |
+| 扫描结果 / 重新扫描 | Inspect or refresh the list of global hotkeys reported as occupied. |
+| 添加快捷键 | Choose modifiers and a main key to add a rule. |
+| 已选择 | Review or remove selected rules. |
+| 开启保护 / 解除保护 | Start or stop protection. The app remembers your selection and always starts with protection off. |
+
+Changes take effect immediately while protection is on. Removing the last rule stops protection. Modifier combinations match exactly, so Alt + Shift + Tab needs a separate rule from Alt + Tab.
+
+## Scope and privacy
+
+At startup and on request, KeyGuard briefly tries to register 1,601 candidate shortcuts, releasing each successful registration immediately. Results can include system reservations. Scanning cannot identify owners or enumerate every in-game binding or firmware shortcut.
+
+The low-level keyboard hook runs only during protection. KeyGuard tracks held keys and a block count in memory. It stores selected rules locally in WebView2, keeps no typing history and sends no scan results to a server. It does not install drivers or change the system keyboard map.
+
+Rules apply across keyboards and applications. Some elevated windows, secure system actions and games that read input directly may be unaffected. Check your game's rules before using keyboard utilities.
+
+## Participate
+
+[Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/SevenJL/keyguard/issues/new/choose)
+
+[MIT license](LICENSE) © 2026 SevenJL

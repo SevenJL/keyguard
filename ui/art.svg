@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 360 170">
+ <defs>
+  <linearGradient id="slate" x2=".2" y2="1">
+   <stop stop-color="#658884"/><stop offset="1" stop-color="#344e4f"/>
+  </linearGradient>
+  <linearGradient id="edge">
+   <stop stop-color="#263f42"/><stop offset=".49" stop-color="#304b4a"/><stop offset=".56" stop-color="#1b3434"/><stop offset="1" stop-color="#112e2e"/>
+  </linearGradient>
+  <linearGradient id="jade" x2=".45" y2="1">
+   <stop stop-color="#b8ffda"/><stop offset=".68" stop-color="#6cf3b6"/><stop offset="1" stop-color="#4be2a5"/>
+  </linearGradient>
+  <linearGradient id="deep">
+   <stop stop-color="#30ba88"/><stop offset=".48" stop-color="#48dda1"/><stop offset=".56" stop-color="#15af7f"/><stop offset="1" stop-color="#087760"/>
+  </linearGradient>
+  <filter id="shadow" x="-.5" y="-.5" width="2" height="2"><feGaussianBlur stdDeviation="6"/></filter>
+  <path id="base" d="M-67-3Q-74 0-74 6L-74 21Q-74 26-68 29L-11 59Q-4 63 6 59L68 34Q74 31 74 25L74 7Q74 2 68-1Z"/>
+  <path id="face" d="M-68-5  -7-31Q0-34 8-30L68 0Q80 6 68 12L5 38Q-3 41-11 37L-69 7Q-79 0-68-5Z"/>
+  <g id="cap">
+   <use xlink:href="#base" fill="url(#edge)" stroke="#638e81" stroke-width=".8"/>
+   <use xlink:href="#face" fill="url(#slate)" stroke="#94bab0" stroke-width="1.2"/>
+   <use xlink:href="#face" transform="scale(.91)" fill="none" stroke="#c8fff2" stroke-opacity=".19"/>
+  </g>
+ </defs>
+ <g stroke="#60eab3" fill="none" opacity=".53">
+  <path d="M-12 128 293 0M42 173 360 38M37 30 318 175M93-12 360 124" stroke-dasharray="4 6"/>
+  <path d="M26 43h12m-6-6v12m272 84h14m-7-7v14M279 26h9m-4.5-4.5v9" stroke-width="1.8"/>
+  <circle cx="55" cy="134" r="3"/><circle cx="325" cy="66" r="2"/>
+ </g>
+ <ellipse cx="176" cy="113" rx="126" ry="45" fill="#011d18" opacity=".62" filter="url(#shadow)"/>
+ <g transform="translate(183 35)">
+  <use xlink:href="#cap"/>
+  <text transform="matrix(.86 -.36 .77 .48 -17 19)" font-family="Segoe UI" font-weight="600" font-size="30" fill="#e0fff4">Tab</text>
+ </g>
+ <g transform="translate(99 71)">
+  <use xlink:href="#cap"/>
+  <text transform="matrix(.86 -.36 .77 .48 -11 17)" font-family="Segoe UI" font-weight="600" font-size="31" fill="#def8f2">Alt</text>
+ </g>
+ <g transform="translate(259 74)">
+  <use xlink:href="#cap"/>
+  <g transform="matrix(.89 -.38 .81 .44 -1 4)" fill="#dbf9f1">
+   <path d="M-21-21h19v19h-19zm23 0h19v19H2zM-21 2h19v19h-19zM2 2h19v19H2z"/>
+  </g>
+ </g>
+ <g transform="translate(175 97)">
+  <use xlink:href="#base" fill="url(#deep)" stroke="#6afabb"/>
+  <use xlink:href="#face" fill="url(#jade)" stroke="#cbffe8" stroke-width="1.5"/>
+  <use xlink:href="#face" transform="scale(.92)" fill="none" stroke="#ebfff6" stroke-opacity=".6"/>
+  <g transform="matrix(.92 -.4 .82 .48 -1 4)" fill="none" stroke="#0a6146" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+   <path d="M0-27 22-19V-2Q22 14 0 26Q-22 14-22-2V-19Z"/><path d="m-9-1 7 8 13-16"/>
+  </g>
+ </g>
+</svg>

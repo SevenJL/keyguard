@@ -1,0 +1,28 @@
+[package]
+name = "keyguard"
+version = "0.1.0"
+edition = "2021"
+description = "KeyGuard 游戏快捷键防误触"
+license = "MIT"
+repository = "https://github.com/SevenJL/keyguard"
+readme = "README.md"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading",
+  "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"
+] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true
+opt-level = "s"

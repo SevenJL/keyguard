@@ -1,0 +1,19 @@
+{
+  "productName": "KeyGuard",
+  "version": "0.1.0",
+  "identifier": "local.keyguard.desktop",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "KeyGuard · 快捷键防误触",
+      "width": 940, "height": 750, "minWidth": 740, "minHeight": 545,
+      "center": true,
+      "backgroundColor": "#f6f8fa"
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; script-src 'self'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
