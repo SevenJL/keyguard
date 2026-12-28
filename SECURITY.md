@@ -9,3 +9,8 @@
 ## English
 
 Please [report vulnerabilities privately](https://github.com/SevenJL/keyguard/security/advisories/new). Include the affected version or commit, Windows version, minimal reproduction steps, impact and any workaround. Use synthetic data and omit secrets, typing history and backups containing private paths. For immediate recovery, exit the app or end `KeyGuard-windows-x64.exe` in Task Manager.
+
+
+## Release integrity
+
+See the [Code signing policy](CODE_SIGNING.md) and [Privacy policy](PRIVACY.md). If a release marked as signed fails verification, stop using it and report the tag, asset name, computed SHA-256 and verification status privately. Never attach API tokens, signing credentials, user profiles or private backup files.

@@ -119,3 +119,12 @@
 ### 为什么找不到下载文件？
 
 可以[直接下载最新的 Windows x64 正式版](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe)，无需登录 GitHub。也可以打开 [Releases](https://github.com/SevenJL/keyguard/releases)，在对应版本的 **Assets** 下选择 `KeyGuard-windows-x64.exe`。带有 “Source code” 字样的压缩包仅包含源码。
+
+## 卸载与清除数据
+
+1. 如果需要保留规则，先将完整配置导出到私有目录。打开「设置」，先关闭自动等待游戏，再取消「登录 Windows 时启动到托盘」。若移动过文件，使用「移除旧项」清理旧路径。
+2. 解除保护，从托盘退出。确认已退出后，删除下载的 KeyGuard EXE。若已误删程序但遗留启动项，可重新下载并打开设置移除旧项。也可在注册表编辑器中核对当前用户的 `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`，仅移除指向本程序的 `SevenJL.KeyGuard` 值。不要删除 Run 键或其他值。
+3. 可选清理本地数据。程序关闭后，在资源管理器打开 `%LOCALAPPDATA%\local.keyguard.desktop`，确认路径和用途，仅删除 KeyGuard 的 `EBWebView` 数据目录。此操作会删除本地规则、历史配置快照和偏好。自定义 WebView2 数据目录时请以实际设置为准。
+4. 导出的 JSON 保存在你选择的位置，可按需另行清理。无需卸载共享的 WebView2 运行时。
+
+[隐私政策](../PRIVACY.md) · [Code signing policy](../CODE_SIGNING.md)

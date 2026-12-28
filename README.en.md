@@ -7,6 +7,8 @@ KeyGuard helps prevent accidental window switches, game exits and Start menu pop
 
 **[Download the latest KeyGuard for Windows x64 (EXE)](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe)** · [Release notes](https://github.com/SevenJL/keyguard/releases/latest) · [SHA-256 checksum](https://github.com/SevenJL/keyguard/releases/latest/download/SHA256SUMS.txt)
 
+[Code signing policy](CODE_SIGNING.md) · [Privacy policy and removal](PRIVACY.md#controls-and-removal)
+
 > [!IMPORTANT]
 > Press **Ctrl + Shift + F11** or choose **Stop protection** from the tray to stop any mode, even during a timed pause. Protection stays off until manually enabled again.
 
@@ -26,7 +28,7 @@ KeyGuard helps prevent accidental window switches, game exits and Start menu pop
 
 Download and run [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe). No GitHub account or extraction is required. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing.
 
-This executable is unsigned. To verify the download, run `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` in the download folder and compare the result with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
+Releases through v0.4.0 are unsigned. The workflow is prepared for SignPath Foundation approval. Check the release notes and [verify the signature](CODE_SIGNING.md#verify-a-download) for later versions. To verify the download, run `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` in the download folder and compare the result with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
 
 ## Build from source
 

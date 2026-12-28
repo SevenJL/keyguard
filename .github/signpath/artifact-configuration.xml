@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="KeyGuard-windows-x64.exe"
+             product-name="KeyGuard"
+             product-version="${version}"
+             file-version="${version}"
+             company-name="SevenJL">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

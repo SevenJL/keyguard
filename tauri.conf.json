@@ -24,6 +24,8 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "SevenJL",
+    "copyright": "Copyright (c) 2026 SevenJL",
     "icon": [
       "icons/icon.ico"
     ]
