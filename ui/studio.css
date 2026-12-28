@@ -32,7 +32,10 @@ dialog{max-height:92vh;overflow:auto;scrollbar-width:thin}
 #options .setting{padding:5px 0}
 #options h3{margin-bottom:4px}
 @media(max-width:910px){
- .subtitle,.active .escape{display:none}
+ .subtitle{display:none}
+ .active .escape{font-size:12px;gap:3px;margin-left:10px;white-space:nowrap}
+ .active .escape kbd{padding-inline:4px}
+ .active .actions button{padding-inline:10px}
  .toolbar nav{gap:11px}
  .toolbar nav button{font-size:13px}
  #filters{gap:8px;padding-inline:15px}
@@ -45,6 +48,8 @@ dialog{max-height:92vh;overflow:auto;scrollbar-width:thin}
  .active .hero:after{background-size:auto 78%;background-position:right center}
 }
 @media(max-width:810px){
+ .active .hero:after{opacity:.28}
+ .active .actions button{padding-inline:8px}
  .toolbar button{padding-inline:8px}
  .toolbar nav{gap:8px}
  #filters label{font-size:11px}
@@ -58,3 +63,9 @@ dialog{max-height:92vh;overflow:auto;scrollbar-width:thin}
 
 #options #passKey{width:158px}
 #options .setting button{padding-inline:8px}
+#recovery{border:1px solid var(--line);border-radius:10px;padding:12px;margin-block:12px}
+#options #recovery h3{margin:0}
+#original{font-size:13px;margin:12px 0}
+#original summary{cursor:pointer;color:var(--green)}
+#rawConfig{width:100%;height:110px;resize:vertical;font:12px Consolas,monospace;margin-top:8px}
+#startupMessage{color:var(--sub)}

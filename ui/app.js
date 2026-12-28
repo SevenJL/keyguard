@@ -32,7 +32,9 @@ const presets = new Map([
 ]);
 const common = [...presets.keys()];
 const storage = 'keyguard.config.v2';
-let config = {flex:[],exclude:[],games_full:false,automatic:false, fullscreen:false, selected:common.slice(0,4), games:[]};
+const defaultConfig = () => ({flex:[],exclude:[],games_full:false,automatic:false, fullscreen:false, selected:common.slice(0,4), games:[]});
+let config = defaultConfig();
+let needsRecovery = false;
 let paused = 0, once = 0;
 let editing = 0, matched = null, revision = 0;
 let chosen = new Set(config.selected);
@@ -42,7 +44,10 @@ function usable(c) {
 }
 function changeEditor(index) {
   editing = Math.max(0, Math.min(index, config.games.length-1));
-  if(config.games[editing]) sessionStorage.setItem('kg.edit',pathKey(config.games[editing].paths[0]));
+  if(config.games[editing]){
+    try { sessionStorage.setItem('kg.edit',pathKey(config.games[editing].paths[0])); }
+    catch { /* The last editor is optional. */ }
+  }
   chosen = new Set(config.automatic ? config.games[editing]?.selected : config.selected);
   $('profile').replaceChildren(...config.games.map((g,i) => new Option((g.disabled?'⏸ ':'')+g.name, String(i))));
   $('profile').value = String(editing);
@@ -60,18 +65,6 @@ function wire(c, convert) {
 const nativeConfig=c=>wire(c,ids=>ids.map(chord));
 function current(c=config,index=editing){return c.automatic?c.games[index]:c;}
 function currentName(){return current()?.name??tr(config.automatic?'指定游戏':'全局');}
-function loadConfig() {
-  const data = JSON.parse(localStorage.getItem(storage));
-  const previous = data ? null : JSON.parse(localStorage.getItem('keyguard.selection.v1'));
-  const saved = data ?? {automatic:false,selected:previous ?? config.selected,games:[]};
-  const clean = ids => [...new Set(ids.filter(id =>
-    typeof id==='string' && idOf(chord(id))===id && !invalid(chord(id))))];
-  const restored = wire(saved, clean);
-  if (typeof restored.automatic !== 'boolean' || restored.games.some(g =>
-      typeof g.name!=='string' || !Array.isArray(g.paths) || !g.paths.every(validPath)))
-    throw Error('Invalid profile');
-  return restored;
-}
 
 let found = new Set();
 let before = null, uncertain = new Set(), lastScan = '';
@@ -125,17 +118,20 @@ function renderStatus() {
   $('state').textContent = !active ? tr('未开启') : paused ? tr('已暂停')+' '+paused+'s' : waiting ? tr(full?'等待全屏':'等待游戏') : tr('保护中');
   $('pauseBtn').hidden = !active;
   $('import').disabled=$('undo').disabled=active||pending||!ready;
-  $('settings').disabled=$('studio').disabled=$('testPanel').disabled=!ready||pending;
+  $('settings').disabled=!ready||pending;
+  $('studio').disabled=$('testPanel').disabled=!ready||pending||needsRecovery;
+  $('salvage').disabled=$('resetConfig').disabled=active||pending||!ready;
+  $('export').disabled=needsRecovery;
   $('allow').hidden=!active||!!paused;
   $('allow').disabled=pending;
   $('allow').textContent=once?tr('取消放行')+' '+once+'s':tr('放行一次');
   $('verify').disabled=!active||checking;
   $('restart').disabled=!usable(config)||pending||checking;
-  $('share').disabled=!current()||!chosen.size;
+  $('share').disabled=needsRecovery||!current()||!chosen.size;
   $('pauseBtn').textContent = tr(paused?'恢复':'暂停');
   $('pauseBtn').disabled = pending;
   $('powerBtn').disabled = !ready || pending || (!active && !usable(config));
-  $('powerBtn').querySelector('span').textContent = tr(active ? '解除保护' : '开启保护');
+  $('powerBtn').querySelector('span').textContent = tr(active ? '解除保护' : needsRecovery ? '恢复配置' : '开启保护');
   $('globalMode').ariaPressed = String(!auto && !full);
   $('autoMode').ariaPressed = String(auto);
   $('fullMode').ariaPressed = String(full);
@@ -143,7 +139,7 @@ function renderStatus() {
   $('globalTip').hidden = auto;
   $('editor').hidden = !auto;
   for (const id of ['newGame','globalMode','autoMode','fullMode','profile','editGame','add']) {
-    $(id).disabled = !ready || pending;
+    $(id).disabled = !ready || pending || needsRecovery;
   }
   $('profile').disabled ||= !config.games.length;
   $('editGame').disabled ||= !config.games.length;
@@ -165,6 +161,7 @@ function renderStatus() {
   }
   if(auto && config.games_full) summary=tr('仅全屏')+' · '+summary;
   if(once) summary=tr('等待放行')+' · '+summary;
+  if(needsRecovery && !active) summary=tr('配置异常，请先恢复配置');
   $('summary').textContent = summary;
   $('summary').title = summary;
 
@@ -235,7 +232,7 @@ function renderList() {
     tag.textContent = origin;
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.disabled = pending || !ready || (config.automatic && !config.games.length);
+    input.disabled = needsRecovery || pending || !ready || (config.automatic && !config.games.length);
     input.className = 'check';
     input.checked = chosen.has(id);
     input.setAttribute('aria-label',label);
@@ -253,7 +250,7 @@ function renderList() {
       flex.ariaPressed=String(isFlex);
       flex.title=tr('包含匹配允许额外修饰键，保留紧急组合');
       flex.className='matchMode';
-      flex.disabled=pending;
+      flex.disabled=pending||needsRecovery;
       flex.onclick=async e=>{
         e.preventDefault();
         const c=structuredClone(config),item=current(c);
@@ -289,26 +286,26 @@ function sync(state) {
   matched = active ? state.game : null;
 }
 async function commit(next, index, toggle=false) {
-  if (pending || !ready) return false;
+  if (pending || !ready || (needsRecovery && !(active && toggle))) return false;
   pending = true;
   revision++;
   renderStatus();
   for(const el of $('list').querySelectorAll('input,button')) el.disabled=true;
+  let rollback;
   try {
     if (!toggle) await invoke('validate_config',{config:nativeConfig(next)});
+    if (!toggle && JSON.stringify(config)!==JSON.stringify(next)) rollback=saveConfig(next);
     if (active && (toggle || !usable(next) || next.automatic !== config.automatic || next.fullscreen !== config.fullscreen)) {
       sync(await invoke('stop'));
       notify(tr('未开启')+' · '+count+local(' 次拦截',' blocked',' 回遮断'));
     } else if (active || toggle) {
       sync(await invoke('protect',{config:nativeConfig(next),start:toggle}));
     }
-    if(!toggle && JSON.stringify(config)!==JSON.stringify(next)) rememberPrevious();
     config = next;
     changeEditor(index);
-    try { localStorage.setItem(storage, JSON.stringify(config)); }
-    catch { notify(tr('无法保存选择，本次操作仍然生效')); }
     return true;
   } catch (err) {
+    if(rollback) rollback();
     notify(errorText(err));
     return false;
   } finally {
@@ -412,7 +409,7 @@ $('help').onclick = () => $('info').showModal();
 document.querySelectorAll('.dismiss').forEach(b => b.onclick = () => b.closest('dialog').close());
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('rescan').onclick = () => scan(true);
-$('powerBtn').onclick = () => update(chosen,true);
+$('powerBtn').onclick = () => needsRecovery && !active ? $('settings').click() : update(chosen,true);
 $('exact').onchange=()=>renderList();
 $('query').oninput = () => {
   renderList();
@@ -535,8 +532,8 @@ $('saveGame').onclick = () => {
 };
 
 async function init() {
-  try { const restored=loadConfig();await invoke('validate_config',{config:nativeConfig(restored)});config=restored; }
-  catch { notify(tr('无法读取上次选择，已加载默认规则')); }
+  try { config=await loadConfig(); }
+  catch { needsRecovery=true; }
   try {
     const state = await invoke('status',{restore:true});
     sync(state);
@@ -551,7 +548,7 @@ async function init() {
   if (!ready) return;
   scan();
   if(await invoke('tray_start').catch(()=>false)){
-    if(!active && config.automatic && usable(config) && authorizedGames()) await update(chosen,true);
+    if(!needsRecovery && !active && config.automatic && usable(config) && authorizedGames()) await update(chosen,true);
   }
   // External stop via tray or emergency chord must be reflected after restoring the window.
   let polling = false;

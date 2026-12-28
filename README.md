@@ -23,6 +23,10 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 *预览使用示例配置和扫描数据。实际结果取决于 Windows 和正在运行的软件。*
 
+## [v0.4.1](https://github.com/SevenJL/keyguard/releases/tag/v0.4.1) 配置恢复与后台优化
+
+遇到配置异常，点击「恢复配置」即可预览可用游戏或导入完整备份。只有确认后才会替换原配置，并在本机保留最近一份异常原文。详见[恢复步骤](docs/usage.md#配置异常时如何恢复)。关闭保护后停止定时轮询，开启全屏保护时复用排除路径缓存。
+
 ## v0.4.0 新功能
 
 - **按住 Shift 也能防误关**。在「已选择」把 Alt + F4 切换为「包含匹配」。按键测试会分别说明 Win 和主键是否被拦截。
@@ -38,7 +42,7 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 在 Windows x64 上，下载 [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe) 后直接运行，无需登录 GitHub 或解压。若系统缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，请先安装。
 
-v0.4.0 及之前的版本未签名。仓库已接入 SignPath 签名流程，基金会签名须经审批。每个版本的实际状态请查看发布说明，并按[验签步骤](CODE_SIGNING.md)核对。可在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
+**v0.4.1 使用维护者的临时自签名证书，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
 
 ## 从源码构建
 

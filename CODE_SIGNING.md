@@ -2,7 +2,7 @@
 
 [KeyGuard](https://github.com/SevenJL/keyguard) · [Downloads](https://github.com/SevenJL/keyguard/releases/latest) · [Privacy policy](PRIVACY.md) · [Security reporting](SECURITY.md)
 
-**Status.** KeyGuard releases through v0.4.0 are unsigned. We have prepared the SignPath integration. No Foundation certificate or signed release is claimed for these versions. Check the release notes and the downloaded file for each later release.
+**Status.** Releases through v0.4.0 are unsigned. The maintainer signed [v0.4.1](https://github.com/SevenJL/keyguard/releases/tag/v0.4.1) locally using a temporary self-signed certificate. Windows does not trust it by default. SignPath Foundation did not sign this version. The v0.4.1 tag runs the Windows build and tests, with manual publication for this version only. The following automation controls apply to subsequent SignPath releases.
 
 ## Signing provider and scope
 
@@ -41,8 +41,15 @@ Get-FileHash -LiteralPath $file -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-For a release advertised as signed by the Foundation, expect `Valid`, `Authenticode`, the SignPath Foundation publisher, a timestamp and a matching hash. Stop and [report a discrepancy privately](SECURITY.md). A checksum alone does not establish the publisher's identity. A valid signature does not guarantee that Windows will show no [SmartScreen warnings](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
+For v0.4.1, expect the signer `SevenJL KeyGuard (Self-Signed)`, a DigiCert timestamp and the certificate SHA-256 fingerprint below. The chain may report an untrusted root. Do not install the certificate as a trusted root. Self-signing does not independently establish publisher identity.
+
+```powershell
+$signature.SignerCertificate.GetCertHashString('SHA256') # PowerShell 7
+# 767455C809AEA8757ADD88018D3728C5E911AA1C9BF29A50892C42F5897D7AD4
+```
+
+For a release advertised as signed by the Foundation, expect `Valid`, `Authenticode`, the SignPath Foundation publisher, a timestamp and a matching hash. Stop and [report a discrepancy privately](SECURITY.md) if the details do not match. A checksum alone does not establish the publisher's identity. A valid signature does not guarantee that Windows will show no [SmartScreen warnings](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
 
 ## 中文说明
 
-v0.4.0 及以前的版本未签名。后续采用基金会签名的版本需要维护者逐次审批。请在同一版本的发布页下载 EXE 和校验文件，核对数字签名、时间戳与 SHA-256。若标为已签名的文件未通过验证，请勿运行，并通过[安全反馈渠道](SECURITY.md)联系维护者。
+v0.4.0 及以前的版本未签名。v0.4.1 由维护者使用自签名证书手动发布，Windows 可能提示根证书不受信任。请核对上方证书指纹、DigiCert 时间戳和发布页的 EXE 校验值，不要安装根证书来消除提示。后续采用基金会签名的版本需要维护者逐次审批。若校验值不符，请勿运行，并通过[安全反馈渠道](SECURITY.md)联系维护者。

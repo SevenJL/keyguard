@@ -88,13 +88,15 @@ fn check_paths(paths: &[String], seen: &mut BTreeSet<String>) -> Result<(), Stri
 }
 
 impl Config {
-    pub fn validate(&self) -> Result<(), String> {
+    // Reuse the normalized paths built during validation for the foreground watcher.
+    pub fn validate(&self) -> Result<BTreeSet<String>, String> {
         if self.automatic && self.fullscreen {
             return Err("badMode".into());
         }
         let mut names = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        check_paths(&self.exclude, &mut BTreeSet::new())?;
+        let mut exclusions = BTreeSet::new();
+        check_paths(&self.exclude, &mut exclusions)?;
         if !self.selected.is_empty() || !self.flex.is_empty() {
             build(&self.selected, &self.flex)?;
         }
@@ -112,7 +114,7 @@ impl Config {
                 build(&game.selected, &game.flex)?;
             }
         }
-        Ok(())
+        Ok(exclusions)
     }
     pub fn targets(&self) -> Result<Targets, String> {
         self.validate()?;
@@ -135,7 +137,7 @@ impl Config {
 
 #[tauri::command]
 pub fn validate_config(config: Config) -> Result<(), String> {
-    config.validate()
+    config.validate().map(|_| ())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,23 +200,24 @@ pub struct Observer {
     buf: Vec<u16>,
 }
 impl Observer {
-    pub fn lookup(&mut self, focus: Focus) -> Option<String> {
-        if let Some((last, path, time)) = &self.cached {
-            if focus == *last && time.elapsed().as_millis() < 750 {
-                return Some(path.clone());
-            }
+    fn lookup(&mut self, focus: Focus) -> Option<&str> {
+        if !self
+            .cached
+            .as_ref()
+            .is_some_and(|(last, _, time)| focus == *last && time.elapsed().as_millis() < 750)
+        {
+            self.cached = None;
+            self.buf.resize(32768, 0);
+            let path = query_path(focus.pid, &mut self.buf)?;
+            self.cached = Some((focus, path_key(&path), std::time::Instant::now()));
         }
-        self.cached = None;
-        self.buf.resize(32768, 0);
-        let path = query_path(focus.pid, &mut self.buf)?;
-        self.cached = Some((focus, path.clone(), std::time::Instant::now()));
-        Some(path)
+        self.cached.as_ref().map(|(_, path, _)| path.as_str())
     }
     pub fn inspect(
         &mut self,
         full: bool,
         require_full: bool,
-        exclude: &[String],
+        exclude: &BTreeSet<String>,
     ) -> Option<(Focus, String)> {
         let f = if full || require_full {
             fullscreen()?.0
@@ -224,15 +227,15 @@ impl Observer {
         if f.pid == std::process::id() {
             return None;
         }
-        let path = if full && exclude.is_empty() {
+        let path = if full {
+            if !exclude.is_empty() && exclude.contains(self.lookup(f)?) {
+                return None;
+            }
             String::new()
         } else {
-            path_key(&self.lookup(f)?)
+            self.lookup(f)?.to_owned()
         };
-        if full && exclude.iter().any(|p| path_key(p) == path) {
-            return None;
-        }
-        (Focus::current() == Some(f)).then_some((f, if full { String::new() } else { path }))
+        (Focus::current() == Some(f)).then_some((f, path))
     }
 }
 
@@ -251,7 +254,7 @@ pub fn cancel_diagnosis() {
 pub async fn diagnose() -> Result<Diagnosis, String> {
     let request = INSPECTION.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut reader = Observer::default();
+        let mut buf = vec![0u16; 32768];
         for _ in 0..150 {
             std::thread::sleep(std::time::Duration::from_millis(100));
             if INSPECTION.load(Ordering::Relaxed) != request {
@@ -261,7 +264,8 @@ pub async fn diagnose() -> Result<Diagnosis, String> {
                 if f.pid == std::process::id() {
                     continue;
                 }
-                let path = reader.lookup(f);
+                // Diagnostics display the original spelling, not the watcher's lookup key.
+                let path = query_path(f.pid, &mut buf);
                 let full = fullscreen().is_some_and(|(id, _)| id == f);
                 if Focus::current() == Some(f) {
                     return Ok(Diagnosis { path, full });
@@ -417,6 +421,18 @@ mod tests {
             selected: vec![],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn exclusions_are_normalized_and_deduplicated_before_watching() {
+        let mut c = config();
+        c.exclude = vec!["C:/Media/Video.EXE".into(), r"D:\Media\Video.exe".into()];
+        let paths = c.validate().unwrap();
+        assert!(paths.contains(r"c:\media\video.exe"));
+        assert!(paths.contains(r"d:\media\video.exe"));
+        assert!(!paths.contains(r"e:\media\video.exe"));
+        c.exclude.push(r"c:\media\VIDEO.exe".into());
+        assert_eq!(c.validate().unwrap_err(), "duplicatePath");
     }
 
     #[test]

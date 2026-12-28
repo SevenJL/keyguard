@@ -125,6 +125,7 @@ function validateBackup(data) {
     return ids;
   };
   for (const game of c.games) {
+    check(game && typeof game==='object');
     check(game.disabled===undefined||typeof game.disabled==='boolean');
     check(typeof game.name==='string' && game.name.trim().length && game.name.length<=40 && !/[\x00-\x1f]/.test(game.name));
     const title=game.name.trim().toLowerCase();
@@ -141,12 +142,6 @@ function validateBackup(data) {
   return out;
 }
 let staged=null, importSerial=0;
-const undoKey='keyguard.undo';
-function rememberPrevious(){
-  localStorage.removeItem('keyguard.autoGames');
-  try { localStorage.setItem(undoKey,JSON.stringify(config));return true; }
-  catch {localStorage.removeItem(undoKey);return false;}
-}
 function clearImport() {
   importSerial++;
   staged=null;
@@ -170,13 +165,14 @@ $('import').onclick=()=>{
   if (active) return reportOption(tr('请先解除保护再导入。'));
   $('file').click();
 };
-async function stageBackup(source,undo=false){
+async function stageBackup(source,undo=false,salvage=false){
   const serial=++importSerial;
   reportOption('');
   try {
     const data=await source;
     const shared=data.format==='keyguard-rules-1';
     if(shared){
+      if(needsRecovery)throw Error('Full backup required');
       const copy=structuredClone(config);
       Object.assign(current(copy),{selected:data.selected,flex:data.flex??[]});
       data.config=copy;
@@ -191,6 +187,9 @@ async function stageBackup(source,undo=false){
       tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length;
     const parts=shared?[{...current(c),name:currentName(),paths:[]}]:[{...c,name:tr('全局'),paths:[]},...c.games];
     $('importDetail').replaceChildren();
+    if(salvage && data.skipped.length){
+      $('importDetail').append(tr('未恢复的游戏')+' · '+data.skipped.join(', ')+'\n');
+    }
     if(!shared) $('importDetail').append([c.games_full?tr('仅全屏'):'',...c.exclude.map(v=>'− '+v)].filter(Boolean).join('\n'));
     for (const item of parts) {
       const line=document.createElement('div');
@@ -203,7 +202,7 @@ async function stageBackup(source,undo=false){
   } catch {
     if(serial!==importSerial)return;
     clearImport();
-    reportOption(tr('备份无效，请检查文件大小、路径或保留组合。'));
+    reportOption(tr(salvage?'无法自动修复，请撤销、导入备份或预览默认规则。':'备份无效，请检查文件大小、路径或保留组合。'));
   }
 }
 $('file').onchange=()=>{
@@ -219,9 +218,9 @@ $('undo').onclick=()=>{
 $('applyImport').onclick=()=>{
   if (!staged || active || pending) return;
   try {
-    if(!rememberPrevious()) throw Error();
-    localStorage.setItem(storage,JSON.stringify(staged.c));
+    saveConfig(staged.c);
   }catch{return reportOption(tr('保存失败，已保留原配置。'));}
+  needsRecovery=false;
   config=staged.c;
   changeEditor(staged.index);
   clearImport();
@@ -253,38 +252,58 @@ $('language').onchange=()=>{
 invoke('language',{english:en,locale}).catch(()=>{});
 const consentKey=()=>JSON.stringify(wire(config,ids=>ids));
 function authorizedGames(){
-  return localStorage.getItem('keyguard.autoGames')===consentKey();
+  return !needsRecovery && localStorage.getItem(consentStorage)===consentKey();
 }
 function displayStartup(value){
+  $('autorun').indeterminate=value===null;
   $('autorun').checked=value==='current'||value===true;
   $('stale').hidden=value!=='stale';
-  $('autoGames').disabled=!$('autorun').checked||!config.automatic||!usable(config);
+  $('autoGames').disabled=needsRecovery||!$('autorun').checked||!config.automatic||!usable(config);
   $('autoGames').checked=authorizedGames()&&!$('autoGames').disabled;
 }
 $('autoGames').onchange=()=>{
-  if($('autoGames').checked)localStorage.setItem('keyguard.autoGames',consentKey());
-  else localStorage.removeItem('keyguard.autoGames');
+  try{
+    if($('autoGames').checked)localStorage.setItem(consentStorage,consentKey());
+    else localStorage.removeItem(consentStorage);
+  }catch{
+    $('autoGames').checked=authorizedGames();
+    reportOption(tr('保存失败，已保留原配置。'));
+  }
 };
+let startupRequest=0;
 async function startup(enabled){
+  const request=++startupRequest;
   const box=$('autorun');
-  box.disabled=true;
+  if(enabled!==undefined)reportOption('');
+  box.disabled=$('autoGames').disabled=$('fixRun').disabled=$('delRun').disabled=true;
+  $('startupError').hidden=true;
   try {
     const value=await invoke('startup',enabled===undefined?undefined:{enabled});
-    if(enabled===false)localStorage.removeItem('keyguard.autoGames');
+    if(enabled===false)localStorage.removeItem(consentStorage);
+    if(request!==startupRequest)return;
     displayStartup(value);
     if(enabled!==undefined)reportOption(tr('登录启动设置已保存'));
-    box.disabled=false;
   } catch (e) {
-    displayStartup(false);
-    reportOption(tr(String(e)==='longStartup'?'登录启动路径过长':'无法更改登录启动设置'));
+    const value=enabled===undefined?null:await invoke('startup').catch(()=>null);
+    if(request!==startupRequest)return;
+    displayStartup(value);
+    $('startupMessage').textContent=tr(value===null?'无法读取启动状态':String(e)==='longStartup'?'登录启动路径过长':'无法更改登录启动设置');
+    $('startupError').hidden=false;
+  } finally {
+    if(request===startupRequest){
+      box.disabled=box.indeterminate;
+      $('fixRun').disabled=$('delRun').disabled=false;
+    }
   }
 }
 $('settings').onclick=()=>{
   reportOption('');
+  showRecovery();
   $('autoGames').disabled=true;
   $('options').showModal();
   startup();
 };
+$('retryStartup').onclick=()=>startup();
 $('autorun').onchange=()=>startup($('autorun').checked);
 $('delRun').onclick=()=>startup(false);
 $('fixRun').onclick=()=>startup(true);

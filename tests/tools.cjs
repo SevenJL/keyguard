@@ -42,7 +42,7 @@ async function run(){
           case 'statistics': return [[tab,2],[win,3]];
           case 'startup': if(args)s.run=args.enabled;return s.run;
           case 'export_config': s.backup=args.data;return true;
-          case 'version':return '0.4.0';
+          case 'version':return '0.4.1';
           case 'language':s.en=args.english;return;
           case 'open_release':s.opened=true;return;
           default:throw Error(cmd);

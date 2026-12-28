@@ -180,6 +180,16 @@ const japanese={
   "状态读取失败，请从托盘退出 KeyGuard": "接続できません。トレイから終了してください"
 };
 const additions={
+  "恢复配置":["Recover profiles","設定を復元"],
+  "配置异常，请先恢复配置":["Saved profiles need recovery before protection can start.","保存した設定を復元してから保護を開始してください。"],
+  "上次配置未通过校验，已暂停自动启动保护。请预览可用配置、撤销上次修改或导入完整备份。确认后保留一份异常原文。":["Protection will not start automatically. Preview usable profiles, undo the last edit or import a full backup. The last damaged copy is kept locally after confirmation.","設定を読み込めないため、自動保護は停止中です。有効な設定の確認、前回の変更の取り消し、またはバックアップの復元を選んでください。復元後も元のデータを 1 件保存します。"],
+  "预览可用配置":["Preview recovery","復元内容を確認"],
+  "预览默认规则":["Preview defaults","初期設定を確認"],
+  "异常配置原文（含私人路径）":["Original data (includes private paths)","元のデータ（個人用パスを含む）"],
+  "未恢复的游戏":["Skipped profiles","除外した設定"],
+  "无法自动修复，请撤销、导入备份或预览默认规则。":["Recovery failed. Undo, import a backup or preview defaults.","自動復元できません。取り消し、バックアップ、初期設定のいずれかを選んでください。"],
+  "重新读取":["Retry","再読み込み"],
+  "无法读取启动状态":["Startup status unknown","自動起動の状態は不明です"],
   "工具": [
     "Tools",
     "ツール"

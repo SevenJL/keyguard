@@ -46,7 +46,6 @@
   #filters{gap:9px;padding-inline:16px}
   .escape{margin-left:12px}
   .active .hero:after{background-size:auto 72%;background-position:right -14px center}
-  .active .escape{font-size:0;gap:1px}
   #summary{max-width:61%}
   :lang(en) .toolbar button{padding-inline:7px}
   :lang(en) nav{gap:9px}

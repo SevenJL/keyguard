@@ -9,7 +9,8 @@ mod settings;
 use games::{Binding, Config, Focus, Targets};
 use native::Worker;
 use serde::Serialize;
-use std::sync::{atomic::Ordering, Mutex};
+use std::collections::BTreeSet;
+use std::sync::{atomic::Ordering, Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{TrayIconBuilder, TrayIconEvent},
@@ -30,6 +31,7 @@ struct Guard {
     worker: Option<Worker>,
     config: Config,
     targets: Targets,
+    exclusions: Arc<BTreeSet<String>>,
     matched: Option<(Focus, String)>,
 }
 
@@ -187,7 +189,12 @@ fn status(state: State<'_, Shared>, restore: Option<bool>) -> Status {
 
 #[tauri::command]
 fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Status, String> {
-    config.validate()?;
+    // targets() already validates game mode. Exclusions apply to fullscreen mode only.
+    let exclusions = if config.automatic {
+        BTreeSet::new()
+    } else {
+        config.validate()?
+    };
     let (targets, binding) = if config.automatic {
         (config.targets()?, None)
     } else if config.fullscreen {
@@ -223,6 +230,7 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
     guard.generation = guard.generation.wrapping_add(1);
     guard.matched = None;
     guard.config = config;
+    guard.exclusions = Arc::new(exclusions);
     guard.targets = targets;
     wake();
     Ok(guard.status(false))
@@ -233,6 +241,7 @@ fn stop(state: State<'_, Shared>) -> Result<Status, String> {
     capture::cancel_capture();
     let guard = state.lock().unwrap();
     guard.stop()?;
+    wake();
     Ok(guard.status(false))
 }
 
@@ -244,6 +253,7 @@ fn pause(state: State<'_, Shared>, seconds: u64) -> Result<Status, String> {
     let guard = state.lock().unwrap();
     if let Some(w) = guard.worker.as_ref().filter(|w| w.active()) {
         w.controls.pause(seconds);
+        wake();
     }
     Ok(guard.status(false))
 }
@@ -367,26 +377,22 @@ fn watch(app: AppHandle, label: MenuItem<tauri::Wry>, items: [MenuItem<tauri::Wr
     let mut previous = String::new();
     let mut old_kind = 255;
     loop {
-        let (monitoring, fullscreen, require_full, exclude, generation) = {
+        let (scope, generation) = {
             let g = state.lock().unwrap();
-            (
-                g.active() && (g.config.automatic || g.config.fullscreen),
-                g.config.fullscreen,
-                g.config.automatic && g.config.games_full,
-                if g.config.fullscreen {
-                    g.config.exclude.clone()
-                } else {
-                    vec![]
-                },
-                g.generation,
-            )
+            let scope = (g.active() && (g.config.automatic || g.config.fullscreen)).then(|| {
+                (
+                    g.config.fullscreen,
+                    g.config.automatic && g.config.games_full,
+                    Arc::clone(&g.exclusions),
+                )
+            });
+            (scope, g.generation)
         };
-        if !monitoring {
-            observer = games::Observer::default();
-        }
-        let foreground = if monitoring {
+        let monitoring = scope.is_some();
+        let foreground = if let Some((fullscreen, require_full, exclude)) = scope {
             observer.inspect(fullscreen, require_full, &exclude)
         } else {
+            observer = games::Observer::default();
             None
         };
         let (message, active, paused, once, kind) = {
@@ -463,11 +469,18 @@ fn watch(app: AppHandle, label: MenuItem<tauri::Wry>, items: [MenuItem<tauri::Wr
             }
             previous = message;
         }
-        std::thread::park_timeout(std::time::Duration::from_millis(if monitoring {
-            120
+        if active {
+            // Keep a bounded fallback for fullscreen changes and emergency stops.
+            std::thread::park_timeout(std::time::Duration::from_millis(if monitoring {
+                120
+            } else {
+                300
+            }));
         } else {
-            300
-        }));
+            // protect() and language changes explicitly wake us, even if the
+            // notification arrives between dropping the lock and parking.
+            std::thread::park();
+        }
     }
 }
 

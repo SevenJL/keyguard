@@ -99,10 +99,11 @@ function previewTemplate(){
   $('merge').disabled=$('replace').disabled=!current()||!src.selected.length;
 }
 function planCopy(merge){
-  const c=structuredClone(config),src=sources[Number($('template').value)];
-  const items=$('batch').checked?c.games:[current(c)];
+  const src=sources[Number($('template').value)];
+  const batch=$('batch').checked;
+  const items=batch?config.games:[current()];
   const diff=[];
-  for(const g of items){
+  proposal=items.map((g,i)=>{
     const next=merge?[...new Set([...g.selected,...src.selected])]:[...src.selected];
     const flex=merge?[...new Set([...g.flex,...src.flex])]:[...src.flex];
     const changes=[...new Set([...next,...g.selected])].flatMap(id=>{
@@ -110,9 +111,8 @@ function planCopy(merge){
       return flag?[flag+keysOf(id).join('+')+(flex.includes(id)?' ('+tr('包含匹配')+')':'')]:[];
     });
     diff.push((g.name||tr('全局'))+' · '+(changes.join(', ')||tr('未变化')));
-    g.selected=next;g.flex=flex;
-  }
-  proposal=c;
+    return {index:batch?i:config.automatic?editing:-1,selected:next,flex};
+  });
   $('copyDiff').textContent=diff.join('\n');
   $('copyReview').hidden=false;
   $('confirmCopy').scrollIntoView({block:'nearest'});
@@ -123,7 +123,12 @@ $('replace').onclick=()=>planCopy(false);
 $('cancelCopy').onclick=cancelProposal;
 $('confirmCopy').onclick=async()=>{
   if(!proposal||pending)return;
-  if(await commit(proposal,editing)){
+  // Scope edits made while previewing a template must survive confirmation.
+  const next=structuredClone(config);
+  for(const {index,selected,flex} of proposal){
+    Object.assign(index<0?next:next.games[index],{selected,flex});
+  }
+  if(await commit(next,editing)){
     $('kit').close();switchTab('chosen');
   }else $('kitMsg').textContent=$('toast').textContent;
 };

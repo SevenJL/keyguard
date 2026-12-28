@@ -19,7 +19,7 @@ async function run(){
       const tab={mods:1,key:9};
       window.__TAURI__={core:{invoke:async(cmd,a)=>{
         switch(cmd){
-          case 'version':return '0.4.0';
+          case 'version':return '0.4.1';
           case 'language':return;
           case 'pass_key':state.trigger=a.key;return;
           case 'validate_config':
@@ -83,8 +83,12 @@ async function run(){
     await shot('profiles');
     await click('#batch');await click('#replace');
     await wait('#copyDiff','Updated');
+    await click('[data-pane=scopePane]');
+    await click('#requireFull');await click('#addExclude');
+    await click('[data-pane=profiles]');
     await click('#confirmCopy');
     assert.equal(await p.evaluate(()=>config.games.every(g=>g.flex.includes('1:115'))),true);
+    assert.deepEqual(await p.evaluate(()=>[config.games_full,config.exclude]),[true,['C:\\Media\\Video.exe']]);
     await click('.matchMode[aria-pressed=true]');
     assert.equal(await p.evaluate(()=>current().flex.length),0);
     await click('#settings');
@@ -107,7 +111,7 @@ async function run(){
     await upload(saved);await click('#applyImport');
     assert.equal(await p.evaluate(()=>current().flex.length),0);
     await click('#studio');await click('[data-pane=scopePane]');
-    await click('#requireFull');await click('#addExclude');
+    assert.ok(await el('#requireFull').isChecked());
     assert.ok(await p.evaluate(()=>config.games_full && config.exclude.length===1));
     await click('#kit .dismiss');
     await click('#powerBtn');
@@ -153,6 +157,9 @@ async function run(){
       await p.waitForFunction(lang=>document.documentElement.lang===lang && !document.querySelector('#powerBtn').disabled,lang==='zh'?'zh-CN':lang);
       assert.equal(await txt('#profile option:checked'),'Updated');
       await click('#powerBtn');
+      assert.ok(await el('.escape').isVisible());
+      assert.deepEqual(await el('.escape kbd').allTextContents(),['Ctrl','Shift','F11']);
+      assert.ok(await el('.escape').evaluate(e=>e.getBoundingClientRect().right<=e.closest('.hero').getBoundingClientRect().right));
       await click('[data-tab=found]');
       assert.ok(await p.evaluate(()=>['.toolbar','.actions','#filters','header','.scope'].every(s=>{
         const el=document.querySelector(s);return el.scrollWidth<=el.clientWidth+1;

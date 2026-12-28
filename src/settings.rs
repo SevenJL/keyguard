@@ -32,6 +32,7 @@ pub fn language(window: tauri::Window, locale: String) {
         _ => 0,
     };
     LOCALE.store(n, Ordering::Relaxed);
+    crate::wake();
     let _ = window.set_title(TITLES[n]);
 }
 

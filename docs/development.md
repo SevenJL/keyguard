@@ -27,6 +27,7 @@ cargo run --locked
 | [ui/tools.js](../ui/tools.js)、[ui/locale.js](../ui/locale.js)、[ui/tools.css](../ui/tools.css) | 录入、统计、暂停、配置导入、版本检查、双语和外观。 |
 | [ui/studio.js](../ui/studio.js)、[ui/studio.css](../ui/studio.css)、[ui/languages.js](../ui/languages.js) | 模板、诊断、排除名单、知识库、扫描历史、放行和本地化。 |
 | [ui/app.js](../ui/app.js) | 预设、搜索过滤、选择持久化、状态同步。 |
+| [ui/recovery.js](../ui/recovery.js) | 旧配置读取、异常隔离、配置保存与失败回滚。 |
 | [ui/index.html](../ui/index.html)、[ui/style.css](../ui/style.css) | 桌面界面、帮助和组合键选择器。 |
 | [tauri.conf.json](../tauri.conf.json) | 窗口参数、静态资源和内容安全策略。 |
 
@@ -44,7 +45,7 @@ cargo run --locked
 
 **放行与自检**。放行条件和单调时钟截止时间使用同一个原子值，匹配后只消费一次。主键按下放行时同步清理对应的抑制标记，确保松开也能到达目标。F8 自检只在用户点击后短时观察本窗口的非注入按下事件。自检不能持续证明钩子有效。
 
-**全屏**。前台窗口客户区的屏幕坐标和尺寸须与所在显示器矩形一致。排除自身、桌面和任务栏窗口，复用全局规则。
+**全屏**。前台窗口客户区的屏幕坐标和尺寸须与所在显示器矩形一致。排除自身、桌面和任务栏窗口，复用全局规则。排除路径在配置校验时规范化，监视线程共享只读集合。关闭保护时停止定时轮询，开启保护或切换语言会唤醒线程。
 
 **指定游戏**。开启后，前台切换事件唤醒独立线程，并保留约 120 毫秒的兜底轮询。相同窗口和进程的路径最多缓存 750 毫秒。程序复用查询缓冲区，使用有限查询权限读取可执行文件路径，按小写完整路径查找非空规则。失去焦点、目标退出、访问失败时不匹配新按键。回调在应用规则前再次核对窗口句柄和进程 ID，不在回调中查询进程路径。先前被拦截的按键仍会处理其松开事件。紧急解除会结束工作线程，前台切换无法重启它。
 
@@ -92,24 +93,27 @@ npm ci --prefix tests --ignore-scripts --no-audit --no-fund
 node tests/ui.cjs
 node tests/tools.cjs
 node tests/studio.cjs
+node tests/recovery.cjs
 ```
 
 [工具回归测试](../tests/tools.cjs) 还覆盖扫描差异、全屏、暂停、统计、配置校验、主题和语言。[新增功能测试](../tests/studio.cjs) 覆盖延迟提交、模板与回滚、路径拒绝、自动保护授权、按游戏统计、诊断、精确搜索、放行和四语言布局。测试使用模拟的 GitHub 响应与原生接口，不更改实际登录项。
 
+[恢复测试](../tests/recovery.cjs) 通过隔离的 Edge 会话模拟无效路径、损坏的 JSON、存储空间不足、原生更新失败和登录项读写异常。检查撤销快照、自动等待授权及最近一份异常原文是否按预期保留。
+
 ## 推送标签发布正式版
 
-先完成 [SignPath 配置和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.4.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+先完成 [SignPath 配置和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.4.2` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
 
 ```powershell
 git switch main
 git pull --ff-only
 git log -1 --oneline
-git tag -a v0.4.1 -m "KeyGuard v0.4.1"
-git push origin refs/tags/v0.4.1
+git tag -a v0.4.2 -m "KeyGuard v0.4.2"
+git push origin refs/tags/v0.4.2
 ```
 
 - 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
-- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.4.1`（Python 3.10+），再按上文构建。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.4.2`（Python 3.10+），再按上文构建。
 - Windows 检查和测试通过后，流程核对 EXE 元数据并向 SignPath 提交签名。维护者审批通过后，工作流在 Windows 验证签名和时间戳，对已签名 EXE 生成 SHA-256，从 CHANGELOG.md 提取同版本章节作为发布说明。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
 - 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
 
