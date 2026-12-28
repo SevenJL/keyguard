@@ -59,3 +59,22 @@ cargo build --release --locked
 - 重新扫描后，核对已选规则没有丢失。
 
 自动测试覆盖规则逻辑和部分 Win32 调用，无法替代特定游戏或输入设备上的兼容性测试。
+
+## 推送标签发布正式版
+
+在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.1.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+
+```powershell
+git switch main
+git pull --ff-only
+git log -1 --oneline
+git tag -a v0.1.1 -m "KeyGuard v0.1.1"
+git push origin refs/tags/v0.1.1
+```
+
+- 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.1.1`（Python 3.10+），再按上文构建。
+- Windows 检查和测试通过后，流程核对 EXE 版本并打包。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
+- 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
+
+发布后检查 [最新版 EXE](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe) 与 [SHA-256 文件](https://github.com/SevenJL/keyguard/releases/latest/download/SHA256SUMS.txt)。这两个地址依赖固定文件名，发布时无需修改 README。

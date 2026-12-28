@@ -58,4 +58,4 @@
 
 ### 为什么找不到下载文件？
 
-可以[直接下载 Windows x64 正式版](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/KeyGuard-windows-x64.exe)，无需登录 GitHub。也可以打开 [Releases](https://github.com/SevenJL/keyguard/releases)，在对应版本的 **Assets** 下选择 `KeyGuard-windows-x64.exe`。带有 “Source code” 字样的压缩包仅包含源码。
+可以[直接下载最新的 Windows x64 正式版](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe)，无需登录 GitHub。也可以打开 [Releases](https://github.com/SevenJL/keyguard/releases)，在对应版本的 **Assets** 下选择 `KeyGuard-windows-x64.exe`。带有 “Source code” 字样的压缩包仅包含源码。

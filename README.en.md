@@ -5,7 +5,7 @@
 
 KeyGuard helps prevent accidental window switches, game exits and Start menu pop-ups. It is a Windows desktop app built with Rust and Tauri 2. The interface is in Simplified Chinese.
 
-**[Download KeyGuard v0.1.0 for Windows x64 (EXE)](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/KeyGuard-windows-x64.exe)** · [Release notes](https://github.com/SevenJL/keyguard/releases/tag/v0.1.0) · [SHA-256 checksum](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/SHA256SUMS.txt)
+**[Download the latest KeyGuard for Windows x64 (EXE)](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe)** · [Release notes](https://github.com/SevenJL/keyguard/releases/latest) · [SHA-256 checksum](https://github.com/SevenJL/keyguard/releases/latest/download/SHA256SUMS.txt)
 
 > [!IMPORTANT]
 > Protection applies to **all applications on the current desktop**. Press **Ctrl + Shift + F11** to stop it, or right-click the shield in the system tray and choose **立即解除保护**. Minimizing keeps protection running. Closing the window exits the app.
@@ -14,9 +14,9 @@ KeyGuard helps prevent accidental window switches, game exits and Start menu pop
 
 ## Run on Windows x64
 
-Download and run [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/download/v0.1.0/KeyGuard-windows-x64.exe). No GitHub account or extraction is required. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing.
+Download and run [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe). No GitHub account or extraction is required. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing.
 
-This executable is unsigned. To verify the download, run `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` in the download folder and compare the result with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/tag/v0.1.0).
+This executable is unsigned. To verify the download, run `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` in the download folder and compare the result with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
 
 ## Build from source
 
