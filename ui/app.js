@@ -32,26 +32,34 @@ const presets = new Map([
 ]);
 const common = [...presets.keys()];
 const storage = 'keyguard.config.v2';
-let config = {automatic:false, fullscreen:false, selected:common.slice(0,4), games:[]};
-let paused = 0;
+let config = {flex:[],exclude:[],games_full:false,automatic:false, fullscreen:false, selected:common.slice(0,4), games:[]};
+let paused = 0, once = 0;
 let editing = 0, matched = null, revision = 0;
 let chosen = new Set(config.selected);
 
 function usable(c) {
-  return c.automatic ? c.games.some(g => g.selected.length) : c.selected.length > 0;
+  return c.automatic ? c.games.some(g => !g.disabled && g.selected.length) : c.selected.length > 0;
 }
 function changeEditor(index) {
   editing = Math.max(0, Math.min(index, config.games.length-1));
+  if(config.games[editing]) sessionStorage.setItem('kg.edit',pathKey(config.games[editing].paths[0]));
   chosen = new Set(config.automatic ? config.games[editing]?.selected : config.selected);
-  $('profile').replaceChildren(...config.games.map((g,i) => new Option(g.name, String(i))));
+  $('profile').replaceChildren(...config.games.map((g,i) => new Option((g.disabled?'⏸ ':'')+g.name, String(i))));
   $('profile').value = String(editing);
   $('profile').title = config.games[editing]?.paths.join('\n') || '';
 }
 
 function wire(c, convert) {
-  return {automatic:c.automatic, fullscreen:c.fullscreen===true, selected:convert(c.selected),
-    games:c.games.map(g => ({name:g.name,paths:g.paths,selected:convert(g.selected)}))};
+  const pack = item => {
+    const selected=convert(item.selected), flex=convert(item.flex??[]);
+    return {selected,flex};
+  };
+  return {automatic:c.automatic,fullscreen:c.fullscreen===true,games_full:c.games_full===true,
+    exclude:c.exclude??[],...pack(c),games:c.games.map(g=>({name:g.name,paths:g.paths,disabled:g.disabled===true,...pack(g)}))};
 }
+const nativeConfig=c=>wire(c,ids=>ids.map(chord));
+function current(c=config,index=editing){return c.automatic?c.games[index]:c;}
+function currentName(){return current()?.name??tr(config.automatic?'指定游戏':'全局');}
 function loadConfig() {
   const data = JSON.parse(localStorage.getItem(storage));
   const previous = data ? null : JSON.parse(localStorage.getItem('keyguard.selection.v1'));
@@ -110,12 +118,20 @@ function renderStatus() {
   renderHint();
   const auto = config.automatic;
   const full = config.fullscreen;
-  const enabled = config.games.filter(g => g.selected.length).length;
+  const enabled = config.games.filter(g => !g.disabled && g.selected.length).length;
   const waiting = active && (auto || full) && !matched;
   document.body.classList.toggle('active', active);
   document.body.classList.toggle('waiting', waiting || paused>0);
   $('state').textContent = !active ? tr('未开启') : paused ? tr('已暂停')+' '+paused+'s' : waiting ? tr(full?'等待全屏':'等待游戏') : tr('保护中');
   $('pauseBtn').hidden = !active;
+  $('import').disabled=$('undo').disabled=active||pending||!ready;
+  $('settings').disabled=$('studio').disabled=$('testPanel').disabled=!ready||pending;
+  $('allow').hidden=!active||!!paused;
+  $('allow').disabled=pending;
+  $('allow').textContent=once?tr('取消放行')+' '+once+'s':tr('放行一次');
+  $('verify').disabled=!active||checking;
+  $('restart').disabled=!usable(config)||pending||checking;
+  $('share').disabled=!current()||!chosen.size;
   $('pauseBtn').textContent = tr(paused?'恢复':'暂停');
   $('pauseBtn').disabled = pending;
   $('powerBtn').disabled = !ready || pending || (!active && !usable(config));
@@ -133,35 +149,36 @@ function renderStatus() {
   $('editGame').disabled ||= !config.games.length;
   $('add').disabled ||= auto && !config.games.length;
   let summary;
-  const total = en ? count+' blocked' : '本次拦截 '+count+' 次';
+  const total = local('本次拦截 '+count+' 次',count+' blocked',count+' 回遮断');
   if (paused) {
     summary = tr('倒计时结束后自动恢复')+' · '+total;
   } else if (auto) {
-    if (!active) summary = enabled ? (en ? enabled+' game profiles ready. Only matching windows are protected.' : '已配置 '+enabled+' 款游戏，开启后仅在对应窗口处于前台时拦截')
+    if (!active) summary = enabled ? (local('已配置 '+enabled+' 款游戏，开启后仅在对应窗口处于前台时拦截',enabled+' profiles ready. Only matching windows are protected.',enabled+' 件のゲームを登録済み。前面のゲームを保護します'))
       : tr(config.games.length ? '请为至少一款游戏勾选快捷键' : '请先添加需要保护的游戏');
     else summary = (waiting ? tr('已暂停拦截，切回已配置的游戏后自动恢复') : tr('正在保护')+' '+matched)+' · '+total;
   } else if (full) {
     summary = !active ? tr('开启后仅在全屏窗口中应用全局规则') : tr(waiting?'切至全屏应用后自动生效':'正在保护全屏应用')+' · '+total;
-  } else if (en) {
-    summary = active ? chosen.size+' global shortcuts · '+total : chosen.size ? chosen.size+' shortcuts selected for all apps' : 'Choose a shortcut below';
   } else {
-    summary = active ? '正在全局保护 '+chosen.size+' 项快捷键，本次已拦截 '+count+' 次'
-      : chosen.size ? '已选择 '+chosen.size+' 项快捷键，开启后将在当前桌面全局拦截' : '请在下方勾选需要拦截的快捷键';
+    summary=active?local('正在全局保护 '+chosen.size+' 项快捷键',chosen.size+' global shortcuts',chosen.size+' 件のルール')+' · '+total:
+      chosen.size?local('已选择 '+chosen.size+' 项快捷键，开启后将在当前桌面全局拦截',chosen.size+' shortcuts selected for all apps',chosen.size+' 件を全体に適用'):
+      local('请在下方勾选需要拦截的快捷键','Choose a shortcut below','キーを選択してください');
   }
+  if(auto && config.games_full) summary=tr('仅全屏')+' · '+summary;
+  if(once) summary=tr('等待放行')+' · '+summary;
   $('summary').textContent = summary;
   $('summary').title = summary;
 
   $('chosenCount').textContent = chosen.size;
   $('foundCount').textContent = scanData ? found.size : '–';
   $('stats').textContent = scanning ? tr('正在检测全局快捷键…') : scanData
-    ? (en ? scanData.checked.toLocaleString('en-US')+' checked · '+found.size+' in use' : '已检测 '+scanData.checked.toLocaleString('en-US')+' 个组合，发现 '+found.size+' 个占用项')
-      +(scanData.unknown ? (en ? ' · '+scanData.unknown+' unclear' : '，'+scanData.unknown+' 个无法判断') : '')
+    ? scanData.checked.toLocaleString('en-US')+local(' 项已检测',' checked',' 件確認')+' · '+found.size+local(' 项占用',' in use',' 件使用中')
+      +(scanData.unknown?' · '+scanData.unknown+local(' 项无法判断',' unclear',' 件不明'):'')
     : tr('尚未完成扫描');
 }
 
 function renderHint() {
-  $('hint').textContent = tr(tab==='found' ? '含系统保留项，无法识别占用程序'
-    : tab==='chosen' ? '取消勾选即可从列表移除'
+  $('hint').textContent = tr(tab==='library'?'仅供参考，实际功能依应用而异':tab==='found' ? '含系统保留项，无法识别占用程序'
+    : tab==='chosen' ? '点击匹配方式切换，取消勾选可移除'
     : active ? '修改后立即生效' : '勾选需要拦截的快捷键');
 }
 
@@ -175,10 +192,10 @@ function scanRows() {
     option.textContent = tr(names[option.value])+'  '+groups[option.value].length;
     option.disabled = !before && option.value!=='current';
   }
-  $('compared').textContent = before ? before.time+' → '+lastScan : tr('重新扫描后可对比');
+  $('compared').textContent = before ? (pinned?'◆ ':'')+before.time+' → '+lastScan : tr('重新扫描后可对比');
   return groups[$('diff').value].filter(id =>
     !($('noWin').checked && (chord(id).mods&8)) &&
-    (!$('onlyChosen').checked || chosen.has(id)) && (!$('unlabeled').checked || !presets.has(id)));
+    (!$('onlyChosen').checked || chosen.has(id)) && (!$('unlabeled').checked || !library.has(id)));
 }
 for (const id of ['diff','noWin','onlyChosen','unlabeled']) $(id).onchange = () => {
   renderList();
@@ -187,21 +204,26 @@ for (const id of ['diff','noWin','onlyChosen','unlabeled']) $(id).onchange = () 
 
 function renderList() {
   renderHint();
+  document.querySelector('.columns span:nth-child(3)').textContent=tr(tab==='chosen'?'匹配方式':'来源');
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed',b.dataset.tab===tab));
   $('filters').hidden = tab!=='found';
-  const source = tab==='found' ? scanRows() : tab==='chosen' ? chosen : common;
+  const source = tab==='library' ? library.keys() : tab==='found' ? scanRows() : tab==='chosen' ? chosen : common;
   const normalize = s => s.toLowerCase().replace(/[\s+]/g,'');
   const query = $('query').value.trim().toLowerCase();
   const filter = normalize(query);
-  const tokens = query.split(/[\s+]+/).filter(Boolean);
+  const asTokens = value=>value.toLowerCase().replace(/num\s*\+/g,'numplus').split(/[\s+]+/).filter(Boolean);
+  const tokens = asTokens(query);
   const chordSearch = tokens.length > 1 && tokens.some(t => modifiers.some(([,name]) => name.toLowerCase() === t));
   const rows = document.createDocumentFragment();
   for (const id of source) {
     const label = keysOf(id).join(' + ');
-    const description = tr(presets.get(id) || (found.has(id) || tab==='found' ? '未知功能' : '自定义组合'));
-    const origin = tr(tab==='found' ? (!found.has(id)?'已释放':before && !before.busy.has(id) && !before.uncertain.has(id)?'新增':'本机扫描') : presets.has(id) ? '常用预设' : found.has(id) ? '本机扫描' : '手动添加');
-    if (chordSearch) {
-      const parts = label.toLowerCase().split(/[\s+]+/);
+    const description = tr(library.get(id) || (found.has(id) || tab==='found' ? '未知功能' : '自定义组合'));
+    const origin = tr(tab==='found' ? (!found.has(id)?'已释放':before && !before.busy.has(id) && !before.uncertain.has(id)?'新增':'本机扫描') : presets.has(id) ? '常用预设' : library.has(id)?'知识库' : found.has(id) ? '本机扫描' : '手动添加');
+    if ($('exact').checked && query) {
+      const canonical=value=>asTokens(value).sort().join('|');
+      if(canonical(label)!==canonical(query) && normalize(description)!==filter) continue;
+    } else if (chordSearch) {
+      const parts = asTokens(label);
       if (!tokens.every(t => parts.includes(t))) continue;
     } else if (!normalize(label+' '+description+' '+origin).includes(filter)) continue;
     const row = document.createElement('label');
@@ -213,7 +235,7 @@ function renderList() {
     tag.textContent = origin;
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.disabled = config.automatic && !config.games.length;
+    input.disabled = pending || !ready || (config.automatic && !config.games.length);
     input.className = 'check';
     input.checked = chosen.has(id);
     input.setAttribute('aria-label',label);
@@ -223,6 +245,23 @@ function renderList() {
       if (!await update(next)) input.checked = chosen.has(id);
       if (tab==='chosen' || (tab==='found' && $('onlyChosen').checked)) renderList();
     });
+    if(tab==='chosen' && id==='0:91')tag.textContent=tr('左右 Win');
+    if(tab==='chosen' && id!=='0:91'){
+      const flex=document.createElement('button');
+      const isFlex=current().flex.includes(id);
+      flex.textContent=tr(isFlex?'包含匹配':'精确匹配');
+      flex.ariaPressed=String(isFlex);
+      flex.title=tr('包含匹配允许额外修饰键，保留紧急组合');
+      flex.className='matchMode';
+      flex.disabled=pending;
+      flex.onclick=async e=>{
+        e.preventDefault();
+        const c=structuredClone(config),item=current(c);
+        item.flex=isFlex?item.flex.filter(v=>v!==id):[...item.flex,id];
+        await commit(c,editing);
+      };
+      tag.replaceChildren(flex);
+    }
     row.append(combo(id), desc, tag, input);
     rows.append(row);
   }
@@ -245,6 +284,7 @@ function switchTab(next) {
 function sync(state) {
   active = state.active;
   count = state.count;
+  once=active?state.once||0:0;
   paused = active ? state.paused || 0 : 0;
   matched = active ? state.game : null;
 }
@@ -253,31 +293,37 @@ async function commit(next, index, toggle=false) {
   pending = true;
   revision++;
   renderStatus();
+  for(const el of $('list').querySelectorAll('input,button')) el.disabled=true;
   try {
+    if (!toggle) await invoke('validate_config',{config:nativeConfig(next)});
     if (active && (toggle || !usable(next) || next.automatic !== config.automatic || next.fullscreen !== config.fullscreen)) {
       sync(await invoke('stop'));
-      notify(en?'Protection off · '+count+' blocked':'保护已解除，本次共拦截 '+count+' 次');
+      notify(tr('未开启')+' · '+count+local(' 次拦截',' blocked',' 回遮断'));
     } else if (active || toggle) {
-      sync(await invoke('protect',{config:wire(next, ids => ids.map(chord)),start:toggle}));
+      sync(await invoke('protect',{config:nativeConfig(next),start:toggle}));
     }
+    if(!toggle && JSON.stringify(config)!==JSON.stringify(next)) rememberPrevious();
     config = next;
     changeEditor(index);
     try { localStorage.setItem(storage, JSON.stringify(config)); }
     catch { notify(tr('无法保存选择，本次操作仍然生效')); }
     return true;
   } catch (err) {
-    notify(String(err));
+    notify(errorText(err));
     return false;
   } finally {
     pending = false;
     renderStatus();
+    renderList();
   }
 }
 
 async function update(next, toggle=false) {
   const c = structuredClone(config);
   if (c.automatic && !c.games.length) return false;
-  (c.automatic ? c.games[editing] : c).selected = [...next];
+  const item=current(c);
+  item.selected = [...next];
+  item.flex = item.flex.filter(id=>next.has(id));
   return commit(c,editing,toggle);
 }
 
@@ -302,13 +348,15 @@ async function scan(manual=false) {
   renderStatus();
   try {
     const result = await invoke('scan');
-    if (scanData) before = {busy:found,uncertain,time:lastScan};
+    before = pinned || scans.at(-1) || null;
     scanData = result;
     lastScan = new Date().toLocaleTimeString('en-GB');
     found = new Set(scanData.busy.map(idOf));
     uncertain = new Set((scanData.uncertain || []).map(idOf));
+    scans.push({busy:found,uncertain,time:lastScan,seq:++scanSequence});
+    if(scans.length>10) scans.shift();
     if (manual) switchTab('found');
-  } catch (err) { notify((en?'Scan failed · ':'扫描失败，')+String(err)); }
+  } catch (err) { notify(tr('扫描失败')+' · '+errorText(err)); }
   finally {
     scanning = false;
     $('rescan').disabled = false;
@@ -345,6 +393,7 @@ for (const [key,name] of Object.entries(names)) $('key').add(new Option(name,key
 $('key').onchange = preview;
 $('add').onclick = () => {
   $('shortcutTitle').textContent = tr('添加快捷键');
+  $('editTarget').textContent=tr('编辑配置')+' · '+currentName();
   $('recordNote').textContent = '';
   for (const b of $('mods').children) b.ariaPressed = b.value==='2' ? 'true' : 'false';
   $('key').value = 9;
@@ -364,6 +413,7 @@ document.querySelectorAll('.dismiss').forEach(b => b.onclick = () => b.closest('
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('rescan').onclick = () => scan(true);
 $('powerBtn').onclick = () => update(chosen,true);
+$('exact').onchange=()=>renderList();
 $('query').oninput = () => {
   renderList();
   $('list').scrollTop = 0;
@@ -374,6 +424,7 @@ const pathKey = path => path.replaceAll('/','\\').toLowerCase();
 const basename = path => path.split(/[\\/]/).pop();
 let draftPaths = [], draftIndex = -1, request = 0;
 function drawPaths() {
+  $('deleteGame').textContent=tr('删除配置');
   $('gameError').textContent = '';
   $('paths').replaceChildren();
   if (!draftPaths.length) $('paths').textContent = tr('从窗口列表选择，或浏览本地 EXE 文件');
@@ -397,7 +448,7 @@ function bindPath(path) {
   const duplicate = p => pathKey(p) === pathKey(path);
   const owner = config.games.find((g,i) => i!==draftIndex && g.paths.some(duplicate));
   if (owner || draftPaths.some(duplicate)) {
-    $('gameError').textContent = owner ? (en?'Already linked to '+owner.name:'该程序已绑定到「'+owner.name+'」') : tr('该程序已经加入');
+    $('gameError').textContent = owner ? local('该程序已绑定到','Already linked to ','登録済み · ')+owner.name : tr('该程序已经加入');
     return;
   }
   draftPaths.push(path);
@@ -423,6 +474,7 @@ function openGame(index) {
   draftIndex = index;
   const current = config.games[index];
   draftPaths = current ? [...current.paths] : [];
+  $('enabledGame').checked=!current?.disabled;
   $('gameName').value = current?.name || '';
   $('gameTitle').textContent = current ? tr('管理游戏') : tr('添加游戏');
   $('gameTip').textContent = current ? tr('同一配置可绑定多个程序，按完整路径匹配。')
@@ -435,6 +487,9 @@ function openGame(index) {
   loadApps();
 }
 
+for(const id of ['gameName','enabledGame'])$(id).oninput=()=>{
+  $('deleteGame').textContent=tr('删除配置');$('gameError').textContent='';
+};
 $('newGame').onclick = () => openGame(-1);
 $('editGame').onclick = () => openGame(editing);
 $('refreshApps').onclick = loadApps;
@@ -444,7 +499,7 @@ $('running').onchange = () => {
 };
 $('browse').onclick = async () => {
   try { bindPath(await invoke('browse_exe')); }
-  catch (err) { $('gameError').textContent = String(err); }
+  catch (err) { $('gameError').textContent = errorText(err); }
 };
 async function saveGames(games,index) {
   if (await commit({...config,automatic:true,fullscreen:false,games},index)) {
@@ -475,12 +530,12 @@ $('saveGame').onclick = () => {
     return;
   }
   const index = draftIndex < 0 ? games.length : draftIndex;
-  games[index] = {name,paths:[...draftPaths],selected:[...(games[index]?.selected ?? config.selected)]};
+  games[index] = {name,disabled:!$('enabledGame').checked,flex:[...(games[index]?.flex??config.flex)],paths:[...draftPaths],selected:[...(games[index]?.selected ?? config.selected)]};
   saveGames(games,index);
 };
 
 async function init() {
-  try { config = loadConfig(); }
+  try { const restored=loadConfig();await invoke('validate_config',{config:nativeConfig(restored)});config=restored; }
   catch { notify(tr('无法读取上次选择，已加载默认规则')); }
   try {
     const state = await invoke('status',{restore:true});
@@ -488,12 +543,16 @@ async function init() {
     if (state.config) config = wire(state.config, list => list.map(idOf));
     ready = true;
   } catch { notify(tr('未能连接 KeyGuard，请重新启动程序')); }
-  changeEditor(0);
+  const old=sessionStorage.getItem('kg.edit');
+  changeEditor(config.games.findIndex(g=>g.paths.some(p=>pathKey(p)===old)));
   renderStatus();
   renderList();
 
   if (!ready) return;
   scan();
+  if(await invoke('tray_start').catch(()=>false)){
+    if(!active && config.automatic && usable(config) && authorizedGames()) await update(chosen,true);
+  }
   // External stop via tray or emergency chord must be reflected after restoring the window.
   let polling = false;
   setInterval(async () => {
@@ -503,11 +562,10 @@ async function init() {
     try {
       const state = await invoke('status');
       if (pending || !active || started!==revision) return;
-      if (!state.active) notify(en?'Protection off · '+state.count+' blocked':'保护已解除，本次共拦截 '+state.count+' 次');
+      if (!state.active) notify(tr('未开启')+' · '+state.count+local(' 次拦截',' blocked',' 回遮断'));
       sync(state);
       renderStatus();
     } catch { notify(tr('状态读取失败，请从托盘退出 KeyGuard')); }
     finally { polling = false; }
   }, 750);
 }
-init();

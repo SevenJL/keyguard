@@ -12,6 +12,7 @@ use std::{
     thread::{self, JoinHandle},
     time::Instant,
 };
+use std::{collections::BTreeMap, sync::atomic::AtomicUsize};
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -42,10 +43,7 @@ pub fn probe() -> Result<Scan, String> {
         unsafe {
             if RegisterHotKey(null_mut(), 1, c.mods.into(), c.key.into()) != 0 {
                 if UnregisterHotKey(null_mut(), 1) == 0 {
-                    return Err(format!(
-                        "无法释放探测热键，扫描已停止 ({})",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(format!("scanError ({})", io::Error::last_os_error()));
                 }
             } else if GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED {
                 scan.busy.push(c);
@@ -58,7 +56,16 @@ pub fn probe() -> Result<Scan, String> {
     Ok(scan)
 }
 
+pub type Bucket = Arc<Vec<AtomicU64>>;
+fn counters() -> Vec<AtomicU64> {
+    (0..4096).map(|_| AtomicU64::new(0)).collect()
+}
+
 pub struct Controls {
+    groups: RwLock<BTreeMap<String, Bucket>>,
+    once: AtomicU64,
+    pub checking: AtomicUsize,
+
     pub binding: RwLock<Option<Binding>>,
     pub count: AtomicU64,
     hits: Vec<AtomicU64>,
@@ -67,10 +74,51 @@ pub struct Controls {
 }
 
 impl Controls {
+    pub fn group(&self, name: &str) -> Bucket {
+        self.groups
+            .write()
+            .unwrap()
+            .entry(name.to_string())
+            .or_insert_with(|| Arc::new(counters()))
+            .clone()
+    }
+    pub fn grouped(&self) -> Vec<(String, Vec<(Chord, u64)>)> {
+        self.groups
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(name, v)| (name.clone(), Self::snapshot(v)))
+            .collect()
+    }
+    pub fn arm(&self, enabled: bool, rule: Option<Chord>) {
+        let value = if enabled && self.remaining() == 0 {
+            let id = rule.map_or(0, |c| 1 + 256 * c.mods as u64 + c.key as u64);
+            ((self.millis() + 10000) << 16) | id
+        } else {
+            0
+        };
+        self.once.store(value, Ordering::Release);
+    }
+    pub fn once_remaining(&self) -> u64 {
+        (self.once.load(Ordering::Acquire) >> 16)
+            .saturating_sub(self.millis())
+            .div_ceil(1000)
+    }
+    fn consume(&self, c: Chord) -> bool {
+        let value = self.once.load(Ordering::Acquire);
+        let id = value & 0xffff;
+        (value >> 16) > self.millis()
+            && (id == 0 || id == 1 + 256 * c.mods as u64 + c.key as u64)
+            && self
+                .once
+                .compare_exchange(value, 0, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+    }
     fn millis(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
     pub fn pause(&self, seconds: u64) {
+        self.arm(false, None);
         self.resume_at.store(
             if seconds == 0 {
                 0
@@ -91,8 +139,10 @@ impl Controls {
         self.count.fetch_add(1, Ordering::Relaxed);
     }
     pub fn breakdown(&self) -> Vec<(Chord, u64)> {
-        self.hits
-            .iter()
+        Self::snapshot(&self.hits)
+    }
+    fn snapshot(hits: &[AtomicU64]) -> Vec<(Chord, u64)> {
+        hits.iter()
             .enumerate()
             .filter_map(|(i, hit)| {
                 let n = hit.load(Ordering::Relaxed);
@@ -106,6 +156,16 @@ impl Controls {
             })
             .collect()
     }
+}
+
+static PASS_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[tauri::command]
+pub fn pass_key(key: u8) -> Result<(), String> {
+    if !matches!(key, 0 | 120 | 121) {
+        return Err("invalidRule".into());
+    }
+    PASS_KEY.store(key, Ordering::Relaxed);
+    Ok(())
 }
 
 struct Session {
@@ -130,14 +190,45 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 };
                 let up = data.flags & LLKHF_UP != 0;
                 let binding = s.controls.binding.try_read().ok();
-                let rules = binding
+                let owner = s.controls.checking.load(Ordering::Acquire);
+                if owner != 0
+                    && !up
+                    && key == 119
+                    && data.flags & LLKHF_INJECTED == 0
+                    && GetForegroundWindow() as usize == owner
+                {
+                    let _ = s.controls.checking.compare_exchange(
+                        owner,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Relaxed,
+                    );
+                }
+                let active = binding
                     .as_deref()
                     .and_then(Option::as_ref)
-                    .filter(|b| s.controls.remaining() == 0 && b.applies(Focus::current))
-                    .map_or(&[0; 256], |b| &b.rules);
+                    .filter(|b| s.controls.remaining() == 0 && b.applies(Focus::current));
+                if active.is_some()
+                    && !up
+                    && key != 0
+                    && key == PASS_KEY.load(Ordering::Relaxed)
+                    && s.keyboard.take_trigger(key)
+                {
+                    s.controls.arm(s.controls.once_remaining() == 0, None);
+                    return true;
+                }
+                let rules = active.map_or(&[0; 256], |b| &b.rules);
                 match s.keyboard.event(rules, key, up) {
                     Action::Block => {
                         if let Some(hit) = s.keyboard.hit {
+                            if s.controls.consume(hit) {
+                                s.keyboard.allow_press(key);
+                                return false;
+                            }
+                            if let Some(group) = active.and_then(|b| b.bucket.as_ref()) {
+                                group[hit.mods as usize * 256 + hit.key as usize]
+                                    .fetch_add(1, Ordering::Relaxed);
+                            }
                             s.controls.record(hit);
                         }
                         true
@@ -169,7 +260,10 @@ impl Worker {
         let controls = Arc::new(Controls {
             binding: RwLock::new(binding),
             count: AtomicU64::new(0),
-            hits: (0..4096).map(|_| AtomicU64::new(0)).collect(),
+            hits: counters(),
+            groups: Default::default(),
+            once: AtomicU64::new(0),
+            checking: AtomicUsize::new(0),
             started: Instant::now(),
             resume_at: AtomicU64::new(0),
         });
@@ -188,10 +282,7 @@ impl Worker {
                 let handle =
                     SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(null_mut()), 0);
                 if handle.is_null() {
-                    let _ = tx.send(Err(format!(
-                        "无法开启键盘保护 ({})",
-                        io::Error::last_os_error()
-                    )));
+                    let _ = tx.send(Err(format!("hookError ({})", io::Error::last_os_error())));
                     return;
                 }
                 if tx.send(Ok(GetCurrentThreadId())).is_ok() {
@@ -221,7 +312,7 @@ impl Worker {
             && unsafe { PostThreadMessageW(self.id, WM_QUIT, 0, 0) } == 0
             && self.active()
         {
-            return Err("无法停止保护，请退出 KeyGuard".into());
+            return Err("stopError".into());
         }
         while !self.thread.is_finished() {
             thread::sleep(std::time::Duration::from_millis(1));
@@ -290,6 +381,33 @@ mod tests {
         thread::sleep(std::time::Duration::from_millis(1010));
         assert_eq!(c.remaining(), 0);
         worker.stop().unwrap();
+    }
+
+    #[test]
+    fn allow_once_is_targeted_and_clears_on_pause() {
+        let w = Worker::start(None).unwrap();
+        let c = &w.controls;
+        let tab = Chord { mods: 1, key: 9 };
+        let mut kb = Keyboard::new([false; 256]);
+        let r = keys::compile(&[tab]).unwrap();
+        c.arm(true, Some(tab));
+        assert!(!c.consume(Chord { mods: 1, key: 115 }));
+        kb.event(&r, 164, false);
+        assert_eq!(kb.event(&r, 9, false), Action::Block);
+        assert!(c.consume(tab));
+        kb.allow_press(9);
+        assert_eq!(kb.event(&r, 9, true), Action::Pass);
+        assert!(!c.consume(tab));
+        c.arm(true, None);
+        c.pause(10);
+        assert!(!c.consume(tab));
+        c.group("A")[265].fetch_add(1, Ordering::Relaxed);
+        c.group("B");
+        assert_eq!(
+            c.grouped(),
+            vec![("A".into(), vec![(tab, 1)]), ("B".into(), vec![])]
+        );
+        w.stop().unwrap();
     }
 
     #[test]

@@ -12,6 +12,16 @@ KeyGuard helps prevent accidental window switches, game exits and Start menu pop
 
 ![KeyGuard in dark mode comparing sample scan data](docs/preview-en.png)
 
+## New in v0.4.0
+
+- Under **Selected**, switch a rule from Exact to Inclusive to allow extra modifiers. For example, Alt + F4 can still be blocked while holding Shift. Exact remains the default.
+- **Allow once** lets a matching rule through once within ten seconds. Choose a rule in the main window or arm the next match from the tray. Optional Ctrl + Shift + F9 or F10 toggles this while protection applies.
+- **Tools → Profiles** lets you merge or replace rules from templates or other profiles. Preview changes before applying to one game or all games. Disable individual profiles from Edit.
+- **Tools → Scope** can require fullscreen for linked games. Fullscreen mode has its own EXE exclusion list.
+- **Tools → Diagnostics** checks the next foreground app within 15 seconds. You can link an unrecognized game, check the live hook with F8 or stop and restart protection. A successful check confirms one response.
+- **Library** lists common assignments. **Scan → History** lets you pin a baseline and compare the last ten successful scans in memory. These clues cannot identify the owner of a hotkey.
+- **Settings** supports undoing the last change, sharing just the edited rules without paths, importing old backups and selecting English, Simplified Chinese, Traditional Chinese or Japanese.
+
 ## Run on Windows x64
 
 Download and run [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe). No GitHub account or extraction is required. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing.
@@ -40,10 +50,10 @@ cargo build --release --locked
 | Scan / Rescan | Compare two scans. Filter for added, released or unchanged hotkeys, hide Win combinations or show only selected or unnamed items. |
 | Test keys | Choose or record a shortcut. Simulate the profile being edited without sending keys to a game. |
 | Start / Stop / Pause | Protection starts off. Switching modes stops it. Pause for 10, 30 or 60 seconds, or resume early. |
-| Stats | Review per-rule counts across profiles until the next session or exit. Holding a key counts once. |
+| Stats | Filter per-rule counts by game name or review totals until the next session or exit. Holding a key counts once. |
 | Settings | Switch language and theme, export JSON or preview a backup before replacing profiles with protection off. |
 
-In game mode, all profiles with rules participate in matching. The editor selection does not decide which game is protected. The tray tooltip identifies the active profile. Minimizing keeps detection running and closing the window exits the app. Removing the last rule across all profiles stops game mode. Alt + Shift + Tab needs a separate rule from Alt + Tab.
+In game mode, all enabled profiles with rules participate in matching. The editor selection does not decide which game is protected. The tray tooltip identifies the active profile. Minimizing keeps detection running and closing the window exits the app. Removing the last rule across all profiles stops game mode. In Exact mode, Alt + Shift + Tab needs a separate rule from Alt + Tab.
 
 Holding a blocked Windows key keeps other rules such as Alt + Tab in effect. Search accepts shortcut modifiers in any order.
 
@@ -53,7 +63,7 @@ At startup and on request, KeyGuard briefly tries to register 1,601 candidate sh
 
 The low-level keyboard hook runs during protection and explicit shortcut capture. Capture ends after one shortcut, focus loss, cancellation or eight seconds. KeyGuard tracks held keys and block counts in memory. It stores selected rules locally in WebView2, keeps no typing history and sends no scan results to a server. It does not install drivers or change the system keyboard map.
 
-Backups contain game names and full paths, which may include usernames. Keep backups private. Both launching in the tray at sign-in and checking GitHub at startup are opt-in. Signing in never turns on protection. Update checks query the latest GitHub release and leave the download and installation to you.
+Full backups contain game names and full paths, which may include usernames. Keep backups private. Both launching in the tray at sign-in and checking GitHub at startup are opt-in. To arm protection at sign-in, explicitly enable both tray startup and automatic Games mode. Editing profiles revokes this opt-in. Manual launch starts with protection off. Update checks query the latest GitHub release and leave the download and installation to you.
 
 Profiles store full executable paths locally. KeyGuard matches the foreground program by path, pauses if the path cannot be read, and keeps no history of foreground apps. Games sharing one executable cannot have different profiles. Rules apply across keyboards. Some elevated windows, secure system actions and games that read input directly may be unaffected. Check your game's rules before using keyboard utilities.
 

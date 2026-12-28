@@ -1,0 +1,60 @@
+#kit,#snapshots{width:490px}
+#passBox{width:410px}
+dialog{max-height:92vh;overflow:auto;scrollbar-width:thin}
+#kitNav{border-bottom:1px solid var(--line);margin-top:12px;height:39px;gap:24px}
+#kitNav button{padding-inline:0}
+#templateKeys,#historyRows,#copyDiff,#excluded{max-height:21vh;overflow:auto;scrollbar-width:thin}
+#historyRows>div{white-space:pre-wrap;padding:8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+#templateKeys .combo{font-size:12px;padding:5px}
+#templateKeys{background:#f3f7f6;border-radius:9px;padding:6px 10px}
+.dark #templateKeys{background:#101b1c}
+#templateKeys kbd{font-size:12px;line-height:21px}
+#copyDiff,#why,#kitMsg,#verified{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#kitMsg:empty,#why:empty,#verified:empty{display:none}
+#confirmCopy,#compare,#arm,#inspect,#verify,#replace{background:#108362;color:white;border-color:#108362}
+#confirmCopy:hover,#compare:hover,#arm:hover,#inspect:hover,#verify:hover,#replace:hover{background:#076347}
+#editTarget,#kitMsg,.matchMode[aria-pressed=true]{color:var(--green)}
+#editTarget{font-size:13px;overflow-wrap:anywhere;margin-top:12px}
+.exact{display:flex;align-items:center;gap:5px;white-space:nowrap;color:var(--sub);font-size:12px;margin-left:12px;margin-right:auto}
+.exact input{width:16px;height:16px;accent-color:#108362}
+.space,#addExclude{margin-top:10px}
+#allow{margin-left:6px;background:#ffffff0c;border-color:#ffffff45;color:#dcf5ec;height:39px}
+#allow:hover{background:#ffffff21}
+#filters #history,.matchMode{height:28px;font-size:12px;padding-inline:9px}
+#excluded .pathItem{gap:6px;font-size:12px}
+#excluded .pathItem button{flex:none}
+#group{margin:10px 0}
+.headerTools{gap:6px}
+.toolbar nav{gap:19px}
+.toolbar nav button{padding:0 2px}
+.active .escape{margin-left:13px}
+.active .hero:after{background-size:auto 88%;background-position:right 2% center}
+#options .setting{padding:5px 0}
+#options h3{margin-bottom:4px}
+@media(max-width:910px){
+ .subtitle,.active .escape{display:none}
+ .toolbar nav{gap:11px}
+ .toolbar nav button{font-size:13px}
+ #filters{gap:8px;padding-inline:15px}
+ #filters select{min-width:108px}
+ #compared{font-size:11px}
+ .headerTools{gap:0}
+ #hint{max-width:40%;text-align:right}
+ .tools .search{width:35%}
+ .grid{grid-template-columns:35% 31% 1fr 49px}
+ .active .hero:after{background-size:auto 78%;background-position:right center}
+}
+@media(max-width:810px){
+ .toolbar button{padding-inline:8px}
+ .toolbar nav{gap:8px}
+ #filters label{font-size:11px}
+ #filters #history{padding-inline:6px}
+ .toolbar>button svg{display:none}
+ .headerTools .quiet{padding-inline:6px}
+ #compared{max-width:100px;white-space:normal}
+ .active #summary{max-width:61%}
+}
+@media(max-height:650px){.hero .actions button{height:34px} #summary{margin-bottom:8px}}
+
+#options #passKey{width:158px}
+#options .setting button{padding-inline:8px}

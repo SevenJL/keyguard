@@ -1,5 +1,5 @@
 'use strict';
-const en = localStorage.getItem('keyguard.language') === 'en';
+
 const words = {
   'KeyGuard · 快捷键防误触':'KeyGuard · Shortcut guard',
   '快捷键防误触':'Shortcut guard','按键测试':'Test keys','统计':'Stats','设置':'Settings','帮助':'Help',
@@ -24,19 +24,19 @@ const words = {
   '配置备份':'Profile backups','JSON 包含规则、游戏名和程序路径。请勿公开含个人路径的备份。导入前请先解除保护。':'JSON includes rules, names and local program paths. Keep backups private. Stop protection before importing.',
   '导出配置':'Export','导入配置':'Import','取消':'Cancel','确认替换配置':'Replace profiles',
   '临时暂停':'Pause protection','时间结束后自动恢复。紧急解除会取消倒计时。':'Resumes when the timer ends. Emergency stop cancels the timer.',
-  '拦截统计':'Blocked shortcuts','本轮各配置合计，长按只计一次。下次开启保护时清零。':'Totals across profiles for this session. Held keys count once. Resets on the next start.',
+  '拦截统计':'Blocked shortcuts','默认显示本轮合计，可按游戏名筛选。长按只计一次。下次开启保护时清零。':'Filter by game or show session totals. Held keys count once. Resets on the next start.',
   '配置名称':'Profile name','选择程序后自动填写，可修改':'Defaults to the executable name','运行中的窗口':'Running apps',
   '刷新列表':'Refresh','已绑定的程序':'Linked programs','浏览 EXE 文件':'Browse for EXE',
   '删除配置':'Delete profile','保存配置':'Save','使用说明':'Help','如何防误触？':'How does protection work?',
   '全局模式影响当前桌面的所有应用。指定游戏模式只保护已绑定的前台程序。点击「开启保护」后可随时改选。切换模式会停止保护，下次启动默认关闭。':'Global covers all apps. Games covers linked foreground apps. You can edit rules while active. Switching modes stops protection. The app always starts with protection off.',
   '如何给不同游戏配置规则？':'How do I set up a game?',
-  '点击「添加游戏」，选择实际游戏窗口或浏览 EXE 文件。新配置从全局规则复制，之后独立保存。下拉框只切换编辑对象。开启后自动匹配所有有规则的游戏，离开游戏时显示「等待游戏」。':'Use Add game to choose a running game or its EXE. Profiles start with a copy of the global rules. The dropdown selects the profile to edit. All profiles with rules are matched automatically.',
+  '点击「添加游戏」，选择实际游戏窗口或浏览 EXE 文件。新配置从全局规则复制，之后独立保存。下拉框只切换编辑对象。开启后自动匹配所有已启用且有规则的游戏，离开游戏时显示「等待游戏」。':'Use Add game to choose a running game or its EXE. Profiles start with a copy of the global rules. The dropdown selects the profile to edit. Enabled profiles with rules are matched automatically.',
   '如何立即解除？':'How can I stop?',
   '按 Ctrl + Shift + F11，或右键点击系统托盘里的盾牌图标，选择「立即解除保护」。Ctrl + Shift + Esc 始终保留。':'Press Ctrl + Shift + F11 or choose Stop protection in the tray. Ctrl + Shift + Esc stays available.',
   '扫描能发现什么？':'What does a scan show?',
   '启动和手动扫描时会临时尝试注册一批全局组合并立即释放。结果包含已占用和部分系统保留组合，无法确认所属程序。游戏内部、驱动和 Fn 快捷键可能查不到。可手动添加组合。':'Scans briefly register and release candidate global shortcuts. Results may include system reservations but cannot identify owners. Add missing shortcuts manually.',
   '有哪些限制？':'What are the limits?',
-  'Win 键规则会禁用左右 Win，其他按键仍可传给游戏。单独拦截 Win 组合时，松开 Win 可能弹出开始菜单。组合按修饰键精确匹配。受保护的系统操作、部分提权程序和直接读取设备的游戏可能不受影响。':'The Win rule blocks both Win keys. Other keys can still reach games. Blocking a single Win combination may open Start on release. Modifiers match exactly. Some games and system actions may be unaffected.',
+  'Win 键规则会禁用左右 Win，其他按键仍可传给游戏。单独拦截 Win 组合时，松开 Win 可能弹出开始菜单。组合默认按修饰键精确匹配。受保护的系统操作、部分提权程序和直接读取设备的游戏可能不受影响。':'The Win rule blocks both Win keys. Other keys can still reach games. Blocking a single Win combination may open Start on release. Modifiers match exactly by default. Some games and system actions may be unaffected.',
   '全屏模式如何工作？':'How does fullscreen work?',
   '全屏模式使用全局规则，前台窗口的内容区域覆盖一整块显示器时生效，可能包括视频和浏览器。普通最大化窗口通常不会触发。':'Global rules apply when the foreground content area covers a whole monitor, including fullscreen videos and browsers. Maximized windows usually do not qualify.',
   '仅在保护或手动录入期间处理按键。配置和路径保存在本机，不保留输入历史。检查更新会访问 GitHub。':'Keys are processed only during protection or explicit shortcut capture. Profiles and paths stay local. No typing history is kept. Update checks contact GitHub.',
@@ -72,10 +72,12 @@ const words = {
   '状态读取失败，请从托盘退出 KeyGuard':'Status unavailable. Quit from the tray.'
 };
 function tr(value) {
-  return en && Object.hasOwn(words,value) ? words[value] : value;
+  if(Object.hasOwn(additions,value))return local(value,...additions[value]);
+  if(Object.hasOwn(words,value))return local(value,words[value],japanese[value]);
+  return value;
 }
-if (en) {
-  document.documentElement.lang='en';
+if (locale!=='zh') {
+  document.documentElement.lang=locale;
   document.title=tr(document.title);
   const nodes = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while (nodes.nextNode()) {

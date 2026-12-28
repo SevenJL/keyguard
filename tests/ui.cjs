@@ -17,6 +17,8 @@ async function run() {
       window.session = {active:false,game:null,count:0};
       window.__TAURI__ = {core:{invoke:async (cmd,args) => {
         switch(cmd) {
+          case 'validate_config':return;
+          case 'tray_start':return false;
           case 'scan': return {checked:1601,unknown:0,busy:[{mods:3,key:81}]};
           case 'running_apps': return apps;
           case 'browse_exe': return 'C:\\Games\\Arena\\Client.exe';
@@ -64,7 +66,10 @@ async function run() {
     await click('#saveGame');
     assert.equal(await text('#chosenCount'),'3');
     await page.reload();
-    await wait('#chosenCount','2');
+    await wait('#chosenCount','3');
+    assert.equal(await text('#profile option:checked'),'单机游戏');
+    await el('#profile').selectOption('0');
+    assert.equal(await text('#chosenCount'),'2');
     assert.equal(await text('#state'),'未开启');
     assert.equal(await el('#profile option').count(),2);
     await el('#profile').selectOption('1');

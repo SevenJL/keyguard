@@ -1,4 +1,4 @@
-use crate::keys::{compile, Chord, Rules};
+use crate::keys::{build, Chord, Rules};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,6 +21,10 @@ use windows_sys::{
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Game {
     pub name: String,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub flex: Vec<Chord>,
     pub paths: Vec<String>,
     pub selected: Vec<Chord>,
 }
@@ -31,50 +35,107 @@ pub struct Config {
     #[serde(default)]
     pub fullscreen: bool,
     pub games: Vec<Game>,
+    #[serde(default)]
+    pub flex: Vec<Chord>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    #[serde(default)]
+    pub games_full: bool,
     pub selected: Vec<Chord>,
 }
 
 pub type Targets = BTreeMap<String, (String, Rules)>;
 
-fn path_key(path: &str) -> String {
+pub fn path_key(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }
 
+fn path_ok(raw: &str) -> bool {
+    let p = path_key(raw);
+    if !Path::new(&p).is_absolute() || !p.ends_with(".exe") || p.encode_utf16().count() > 32767 {
+        return false;
+    }
+    let unc = p.starts_with(r"\\");
+    let parts: Vec<_> = if unc {
+        p[2..].split('\\').collect()
+    } else if p.as_bytes().get(1..3) == Some(b":\\") {
+        p[3..].split('\\').collect()
+    } else {
+        return false;
+    };
+    if unc && parts.len() < 3 {
+        return false;
+    }
+    parts.iter().all(|part| {
+        !part.is_empty()
+            && !part.ends_with(['.', ' '])
+            && !part
+                .chars()
+                .any(|c| c.is_control() || "<>:\"|*?".contains(c))
+    }) && parts.last().is_some_and(|f| f.len() > 4)
+}
+
+fn check_paths(paths: &[String], seen: &mut BTreeSet<String>) -> Result<(), String> {
+    for raw in paths {
+        if !path_ok(raw) {
+            return Err("invalidPath".into());
+        }
+        if !seen.insert(path_key(raw)) {
+            return Err("duplicatePath".into());
+        }
+    }
+    Ok(())
+}
+
 impl Config {
-    // Keep disabled profiles for editing, but never activate an empty rule set.
-    pub fn targets(&self) -> Result<Targets, String> {
-        let mut targets = Targets::new();
+    pub fn validate(&self) -> Result<(), String> {
+        if self.automatic && self.fullscreen {
+            return Err("badMode".into());
+        }
+        let mut names = BTreeSet::new();
         let mut seen = BTreeSet::new();
+        check_paths(&self.exclude, &mut BTreeSet::new())?;
+        if !self.selected.is_empty() || !self.flex.is_empty() {
+            build(&self.selected, &self.flex)?;
+        }
         for game in &self.games {
             if game.name.trim().is_empty()
-                || game.name.chars().count() > 40
+                || game.name.chars().any(char::is_control)
+                || game.name.encode_utf16().count() > 40
                 || game.paths.is_empty()
+                || !names.insert(game.name.trim().to_lowercase())
             {
-                return Err("请输入游戏名称并选择至少一个程序".into());
+                return Err("invalidGame".into());
             }
-            let rules = if game.selected.is_empty() {
-                None
-            } else {
-                Some(compile(&game.selected)?)
-            };
+            check_paths(&game.paths, &mut seen)?;
+            if !game.selected.is_empty() || !game.flex.is_empty() {
+                build(&game.selected, &game.flex)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn targets(&self) -> Result<Targets, String> {
+        self.validate()?;
+        let mut targets = Targets::new();
+        for game in &self.games {
+            if game.disabled || game.selected.is_empty() {
+                continue;
+            }
+            let rules = build(&game.selected, &game.flex)?;
             for raw in &game.paths {
-                let path = path_key(raw);
-                if !Path::new(&path).is_absolute() || !path.ends_with(".exe") {
-                    return Err("请选择完整的 EXE 文件路径".into());
-                }
-                if !seen.insert(path.clone()) {
-                    return Err("同一程序只能绑定到一个游戏配置".into());
-                }
-                if let Some(rules) = rules {
-                    targets.insert(path, (game.name.clone(), rules));
-                }
+                targets.insert(path_key(raw), (game.name.clone(), rules));
             }
         }
         if targets.is_empty() {
-            return Err("请至少为一个游戏选择快捷键".into());
+            return Err("emptyRules".into());
         }
         Ok(targets)
     }
+}
+
+#[tauri::command]
+pub fn validate_config(config: Config) -> Result<(), String> {
+    config.validate()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,13 +160,17 @@ impl Focus {
     }
 }
 
+#[cfg(test)]
 fn executable(pid: u32) -> Option<String> {
+    query_path(pid, &mut [0u16; 32768])
+}
+fn query_path(pid: u32, buf: &mut [u16]) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
             return None;
         }
-        let mut buf = vec![0u16; 32768];
+
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
         CloseHandle(handle);
@@ -117,6 +182,7 @@ fn executable(pid: u32) -> Option<String> {
 }
 
 // Process access is confined to the watcher and the explicit game picker.
+#[cfg(test)]
 pub fn foreground() -> Option<(Focus, String)> {
     let focus = Focus::current()?;
     if focus.pid == std::process::id() {
@@ -124,6 +190,88 @@ pub fn foreground() -> Option<(Focus, String)> {
     }
     let path = executable(focus.pid)?;
     (Focus::current() == Some(focus)).then(|| (focus, path_key(&path)))
+}
+
+#[derive(Default)]
+pub struct Observer {
+    cached: Option<(Focus, String, std::time::Instant)>,
+    buf: Vec<u16>,
+}
+impl Observer {
+    pub fn lookup(&mut self, focus: Focus) -> Option<String> {
+        if let Some((last, path, time)) = &self.cached {
+            if focus == *last && time.elapsed().as_millis() < 750 {
+                return Some(path.clone());
+            }
+        }
+        self.cached = None;
+        self.buf.resize(32768, 0);
+        let path = query_path(focus.pid, &mut self.buf)?;
+        self.cached = Some((focus, path.clone(), std::time::Instant::now()));
+        Some(path)
+    }
+    pub fn inspect(
+        &mut self,
+        full: bool,
+        require_full: bool,
+        exclude: &[String],
+    ) -> Option<(Focus, String)> {
+        let f = if full || require_full {
+            fullscreen()?.0
+        } else {
+            Focus::current()?
+        };
+        if f.pid == std::process::id() {
+            return None;
+        }
+        let path = if full && exclude.is_empty() {
+            String::new()
+        } else {
+            path_key(&self.lookup(f)?)
+        };
+        if full && exclude.iter().any(|p| path_key(p) == path) {
+            return None;
+        }
+        (Focus::current() == Some(f)).then_some((f, if full { String::new() } else { path }))
+    }
+}
+
+#[derive(Serialize)]
+pub struct Diagnosis {
+    path: Option<String>,
+    full: bool,
+}
+use std::sync::atomic::{AtomicU64, Ordering};
+static INSPECTION: AtomicU64 = AtomicU64::new(0);
+#[tauri::command]
+pub fn cancel_diagnosis() {
+    INSPECTION.fetch_add(1, Ordering::Relaxed);
+}
+#[tauri::command]
+pub async fn diagnose() -> Result<Diagnosis, String> {
+    let request = INSPECTION.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut reader = Observer::default();
+        for _ in 0..150 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if INSPECTION.load(Ordering::Relaxed) != request {
+                break;
+            }
+            if let Some(f) = Focus::current() {
+                if f.pid == std::process::id() {
+                    continue;
+                }
+                let path = reader.lookup(f);
+                let full = fullscreen().is_some_and(|(id, _)| id == f);
+                if Focus::current() == Some(f) {
+                    return Ok(Diagnosis { path, full });
+                }
+            }
+        }
+        Err("noWindow".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn covers_monitor(origin: POINT, client: RECT, monitor: RECT) -> bool {
@@ -177,6 +325,7 @@ pub fn fullscreen() -> Option<(Focus, String)> {
 pub struct Binding {
     pub focus: Option<Focus>,
     pub rules: Rules,
+    pub bucket: Option<crate::native::Bucket>,
 }
 
 impl Binding {
@@ -201,9 +350,10 @@ pub async fn running_apps() -> Vec<String> {
     unsafe {
         EnumWindows(Some(collect), std::ptr::addr_of_mut!(ids) as LPARAM);
     }
+    let mut buf = vec![0u16; 32768];
     let mut paths: Vec<_> = ids
         .into_iter()
-        .filter_map(executable)
+        .filter_map(|pid| query_path(pid, &mut buf))
         .filter(|path| path_key(path).ends_with(".exe"))
         .collect();
     paths.sort_by_cached_key(|path| path_key(path));
@@ -219,16 +369,7 @@ pub async fn browse_exe(window: tauri::Window) -> Result<Option<String>, String>
         let mut dialog = OPENFILENAMEW {
             lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
             hwndOwner: owner as HWND,
-            lpstrFilter: if crate::settings::english() {
-                w!("Game executable (*.exe)\0*.exe\0")
-            } else {
-                w!("游戏程序 (*.exe)\0*.exe\0")
-            },
-            lpstrTitle: if crate::settings::english() {
-                w!("Choose the game executable")
-            } else {
-                w!("选择游戏主程序")
-            },
+            lpstrFilter: w!("EXE (*.exe)\0*.exe\0"),
             lpstrFile: buffer.as_mut_ptr(),
             nMaxFile: buffer.len() as u32,
             Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
@@ -237,7 +378,7 @@ pub async fn browse_exe(window: tauri::Window) -> Result<Option<String>, String>
         if GetOpenFileNameW(&mut dialog) == 0 {
             return match CommDlgExtendedError() {
                 0 => Ok(None),
-                code => Err(format!("无法打开文件选择器 ({code})")),
+                code => Err(format!("dialogError ({code})")),
             };
         }
         let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
@@ -259,17 +400,22 @@ mod tests {
             fullscreen: false,
             games: vec![
                 Game {
+                    disabled: false,
+                    flex: vec![],
                     name: "A".into(),
                     paths: vec![r"C:\A\Game.exe".into(), r"C:\A\client.exe".into()],
                     selected: vec![Chord { mods: 1, key: 9 }],
                 },
                 Game {
+                    disabled: false,
+                    flex: vec![],
                     name: "B".into(),
                     paths: vec![r"D:\B\Game.exe".into()],
                     selected: vec![Chord { mods: 0, key: 20 }],
                 },
             ],
             selected: vec![],
+            ..Default::default()
         }
     }
 
@@ -301,6 +447,24 @@ mod tests {
     }
 
     #[test]
+    fn validate_before_import_and_ignore_disabled_games() {
+        for raw in [
+            r"\\bad.exe",
+            r"C:\..\Other.exe",
+            r"C:\dir:bad\g.exe",
+            r"C:\.exe",
+            r"C:\test.\Game.exe",
+        ] {
+            assert!(!path_ok(raw));
+        }
+        assert!(path_ok(r"\\server\share\A.exe"));
+        let mut c = config();
+        c.games[0].disabled = true;
+        assert_eq!(c.targets().unwrap().len(), 1);
+        c.games[0].paths[0] = r"\\bad.exe".into();
+        assert!(validate_config(c).is_err());
+    }
+    #[test]
     fn paths_distinguish_same_name_and_support_aliases() {
         let plan = config().targets().unwrap();
         let a = &plan[&path_key("c:/a/GAME.EXE")];
@@ -330,6 +494,7 @@ mod tests {
         let b = Binding {
             focus: Some(f),
             rules: [0; 256],
+            bucket: None,
         };
         assert!(b.applies(|| Some(f)));
         assert!(!b.applies(|| None));

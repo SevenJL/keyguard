@@ -25,6 +25,7 @@ cargo run --locked
 | [src/capture.rs](../src/capture.rs) | 前台单次录入和基于规则的按键模拟。 |
 | [src/settings.rs](../src/settings.rs) | 登录启动、语言、配置导出和固定发布页入口。 |
 | [ui/tools.js](../ui/tools.js)、[ui/locale.js](../ui/locale.js)、[ui/tools.css](../ui/tools.css) | 录入、统计、暂停、配置导入、版本检查、双语和外观。 |
+| [ui/studio.js](../ui/studio.js)、[ui/studio.css](../ui/studio.css)、[ui/languages.js](../ui/languages.js) | 模板、诊断、排除名单、知识库、扫描历史、放行和本地化。 |
 | [ui/app.js](../ui/app.js) | 预设、搜索过滤、选择持久化、状态同步。 |
 | [ui/index.html](../ui/index.html)、[ui/style.css](../ui/style.css) | 桌面界面、帮助和组合键选择器。 |
 | [tauri.conf.json](../tauri.conf.json) | 窗口参数、静态资源和内容安全策略。 |
@@ -33,7 +34,7 @@ cargo run --locked
 
 **扫描**。`scan` 在短生命周期线程中依次调用 [RegisterHotKey](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey)。每项成功后立即注销。错误码 1409 表示热键已经注册，其他注册错误计入无法判断。注销失败会中止扫描。扫描不会模拟按键。候选集排除了 F12、单独的 Win 和保留的恢复组合。
 
-**保护**。`protect` 校验选择并生成按虚拟键码索引的位表。`mods` 使用 Alt = 1、Ctrl = 2、Shift = 4、Win = 8。每个键对应 16 种修饰键组合。例如 Alt + Tab 使用 `key = 9`、`mods = 1`。Win 单键规则对左右 Win 都生效。
+**保护**。`protect` 校验选择并生成按虚拟键码索引的位表。`mods` 使用 Alt = 1、Ctrl = 2、Shift = 4、Win = 8。每个键对应 16 种修饰键组合。低 16 位存储规则，高 16 位标记支持包含匹配的规则。先处理紧急解除和恢复组合，再检查精确命中、可见修饰键及子集匹配。例如 Alt + Tab 使用 `key = 9`、`mods = 1`。Win 单键规则对左右 Win 都生效。
 
 `Worker` 在专用线程安装 [WH_KEYBOARD_LL 钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc)。回调尝试读取当前规则，对已经拦截的按键同时处理长按和松开事件。长按重复不重复计数。更新规则期间若暂时获取不到读锁，会用空规则处理该次事件，避免等待界面线程。
 
@@ -41,13 +42,15 @@ cargo run --locked
 
 **录入**。用户主动发起时才建立单独的短期钩子。每次事件检查窗口是否仍在前台，结束、超时或失去焦点后卸载。按键测试使用独立的 `Keyboard` 实例模拟一组按下事件。
 
+**放行与自检**。放行条件和单调时钟截止时间使用同一个原子值，匹配后只消费一次。主键按下放行时同步清理对应的抑制标记，确保松开也能到达目标。F8 自检只在用户点击后短时观察本窗口的非注入按下事件。自检不能持续证明钩子有效。
+
 **全屏**。前台窗口客户区的屏幕坐标和尺寸须与所在显示器矩形一致。排除自身、桌面和任务栏窗口，复用全局规则。
 
-**指定游戏**。开启后，独立线程约每 120 毫秒获取前台窗口和进程，使用有限查询权限读取可执行文件路径，按小写完整路径查找非空规则。失去焦点、目标退出、访问失败时不匹配新按键。回调在应用规则前再次核对窗口句柄和进程 ID，不在回调中查询进程路径。先前被拦截的按键仍会处理其松开事件。紧急解除会结束工作线程，前台切换无法重启它。
+**指定游戏**。开启后，前台切换事件唤醒独立线程，并保留约 120 毫秒的兜底轮询。相同窗口和进程的路径最多缓存 750 毫秒。程序复用查询缓冲区，使用有限查询权限读取可执行文件路径，按小写完整路径查找非空规则。失去焦点、目标退出、访问失败时不匹配新按键。回调在应用规则前再次核对窗口句柄和进程 ID，不在回调中查询进程路径。先前被拦截的按键仍会处理其松开事件。紧急解除会结束工作线程，前台切换无法重启它。
 
 **数据**。前端把选择编码为 `mods:key`，与模式、配置名和绑定路径一起保存在 WebView2 的 `localStorage` 中，键名为 `keyguard.config.v2`。首次使用时若找不到新配置，读取 `keyguard.selection.v1` 作为全局选择。按键状态和本轮计数只在内存中维护。修改键码支持范围时，要同步检查 Rust 的 `Chord::allowed` 和前端的 `names`、`invalid`。
 
-**配置和联网**。`keyguard-1` 备份只包含模式、规则和游戏资料。导入先校验和预览，停止保护后才允许覆盖。用户开启登录启动时，在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `SevenJL.KeyGuard`，值为带引号的 EXE 路径和 `--tray`。手动或选择启动时检查更新后，应用向 GitHub 查询本仓库的最新正式版，比较三段数字版本号。
+**配置和联网**。`keyguard-2` 包含模式、规则、包含匹配选项、排除路径和游戏资料，仍可读取 `keyguard-1`。`keyguard-rules-1` 只分享当前规则和匹配方式。导出使用同目录临时文件，写入和同步成功后再替换目标。导入预览和手动保存均调用 `validate_config` 校验整份配置。导入先校验和预览，停止保护后才允许覆盖。用户开启登录启动时，在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `SevenJL.KeyGuard`，值为带引号的 EXE 路径和 `--tray`。仅在本次进程首次初始化、登录项指向当前文件、参数匹配且用户另行同意指定游戏配置时自动等待游戏。手动或选择启动时检查更新后，应用向 GitHub 查询本仓库的最新正式版，比较三段数字版本号。
 
 ## 验证修改
 
@@ -58,7 +61,7 @@ cargo test --release --locked
 cargo build --release --locked
 ```
 
-[Windows CI](../.github/workflows/windows.yml) 还会用 Node.js 检查前端与测试脚本的语法。可执行文件位于 `target\release\keyguard.exe`。
+[Windows CI](../.github/workflows/windows.yml) 还会检查前端与测试脚本的语法，并使用锁定的 Playwright Core 和无头 Edge 运行三套界面测试。可执行文件位于 `target\release\keyguard.exe`。
 
 原生测试会短暂注册 Ctrl + Alt + Shift + F24 并验证释放，还会安装和卸载一次空规则钩子。请在空闲的 Windows 桌面运行。若该组合已被其他软件占用，可先使用 `cargo test --release --locked keys::tests` 验证纯规则逻辑，并在报告中注明跳过了原生测试。
 
@@ -85,29 +88,29 @@ cargo test --release --locked live_foreground_is_resolvable -- --ignored
 [前端回归测试](../tests/ui.cjs) 使用本地 Edge 和模拟 Tauri 返回值，覆盖旧版选择迁移、配置保存、重复路径、前台切换提示和删除配置。运行此项需要 Node.js，应用本身无需安装 Node.js。
 
 ```powershell
-npm install --prefix target/qa --ignore-scripts playwright-core@1.66.1
-$env:NODE_PATH = "$PWD\target\qa\node_modules"
+npm ci --prefix tests --ignore-scripts --no-audit --no-fund
 node tests/ui.cjs
 node tests/tools.cjs
+node tests/studio.cjs
 ```
 
-[工具回归测试](../tests/tools.cjs) 还覆盖扫描差异、全屏、暂停、统计、配置校验、主题和语言。测试使用模拟的 GitHub 响应与原生接口，不更改实际登录项。
+[工具回归测试](../tests/tools.cjs) 还覆盖扫描差异、全屏、暂停、统计、配置校验、主题和语言。[新增功能测试](../tests/studio.cjs) 覆盖延迟提交、模板与回滚、路径拒绝、自动保护授权、按游戏统计、诊断、精确搜索、放行和四语言布局。测试使用模拟的 GitHub 响应与原生接口，不更改实际登录项。
 
 ## 推送标签发布正式版
 
-在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.3.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.4.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
 
 ```powershell
 git switch main
 git pull --ff-only
 git log -1 --oneline
-git tag -a v0.3.1 -m "KeyGuard v0.3.1"
-git push origin refs/tags/v0.3.1
+git tag -a v0.4.1 -m "KeyGuard v0.4.1"
+git push origin refs/tags/v0.4.1
 ```
 
 - 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
-- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.3.1`（Python 3.10+），再按上文构建。
-- Windows 检查和测试通过后，流程核对 EXE 版本并打包。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.4.1`（Python 3.10+），再按上文构建。
+- Windows 检查和测试通过后，流程核对 EXE 版本并打包，从 CHANGELOG.md 提取同版本章节作为发布说明。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
 - 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
 
 发布后检查 [最新版 EXE](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe) 与 [SHA-256 文件](https://github.com/SevenJL/keyguard/releases/latest/download/SHA256SUMS.txt)。这两个地址依赖固定文件名，发布时无需修改 README。

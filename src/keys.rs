@@ -11,7 +11,7 @@ const DELETE: u8 = 46;
 const F11: u8 = 122;
 const F12: u8 = 123;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Ord, PartialOrd, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Chord {
     pub mods: u8,
     pub key: u8,
@@ -50,16 +50,45 @@ pub fn candidates() -> impl Iterator<Item = Chord> {
     })
 }
 
-pub type Rules = [u16; 256];
+// Low bits select exact modifiers, upper bits opt a rule into subset matching.
+pub type Rules = [u32; 256];
+
+pub fn build(chords: &[Chord], flex: &[Chord]) -> Result<Rules, String> {
+    let mut rules = compile(chords)?;
+    for c in flex {
+        if !c.allowed() || !chords.contains(c) || c.key == LWIN {
+            return Err("invalidRule".into());
+        }
+        rules[c.key as usize] |= 1 << (16 + c.mods);
+    }
+    Ok(rules)
+}
+
+fn matching(mask: u32, mods: u8, visible: u8) -> Option<u8> {
+    if mask == 0 {
+        return None;
+    }
+    if let Some(exact) = [mods, visible].into_iter().find(|m| mask & (1 << m) != 0) {
+        return Some(exact);
+    }
+    let extra = mask >> 16;
+    if extra == 0 {
+        return None;
+    }
+    (0u8..16)
+        .filter(|&m| m & mods == m && extra & (1 << m) != 0)
+        .max_by_key(|m| m.count_ones())
+}
 
 pub fn compile(chords: &[Chord]) -> Result<Rules, String> {
     if chords.is_empty() {
-        return Err("请先选择要拦截的快捷键".into());
+        return Err("emptyRules".into());
     }
     let mut rules = [0; 256];
+    let mut seen = std::collections::BTreeSet::new();
     for chord in chords {
-        if !chord.allowed() {
-            return Err("此组合不支持拦截，或已保留用于紧急操作".into());
+        if !chord.allowed() || !seen.insert(*chord) {
+            return Err("invalidRule".into());
         }
         rules[chord.key as usize] |= 1 << chord.mods;
     }
@@ -98,6 +127,22 @@ impl Keyboard {
             | (u8::from(d[91] || d[92]) * WIN)
     }
 
+    pub fn take_trigger(&mut self, key: u8) -> bool {
+        let i = key as usize;
+        if !self.down[i] && self.modifiers() == CTRL | SHIFT {
+            self.down[i] = true;
+            self.suppressed[i] = true;
+            self.hit = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn allow_press(&mut self, key: u8) {
+        self.suppressed[key as usize] = false;
+        self.hit = None;
+    }
+
     pub fn event(&mut self, rules: &Rules, key: u8, up: bool) -> Action {
         self.hit = None;
         let i = key as usize;
@@ -109,12 +154,12 @@ impl Keyboard {
                 Action::Pass
             };
         }
-        if self.suppressed[i] {
-            return Action::Repeat;
-        }
         let mods = self.modifiers();
         if mods & (CTRL | SHIFT) == CTRL | SHIFT && key == F11 {
             return Action::Stop;
+        }
+        if self.suppressed[i] {
+            return Action::Repeat;
         }
         // A key already passed to a game must also be released there.
         if was_down || (Chord { mods, key }).escape_route() {
@@ -134,10 +179,7 @@ impl Keyboard {
             } else {
                 mods & !WIN
             };
-            [mods, visible]
-                .into_iter()
-                .find(|m| rules[i] & (1 << m) != 0)
-                .map(|mods| Chord { mods, key })
+            matching(rules[i], mods, visible).map(|mods| Chord { mods, key })
         };
         if self.hit.is_some() {
             self.suppressed[i] = true;
@@ -246,6 +288,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn flexible_preserves_recovery_and_prefers_exact() {
+        let base = Chord {
+            mods: ALT,
+            key: 115,
+        };
+        let other = Chord {
+            mods: ALT | SHIFT,
+            key: 115,
+        };
+        let mut kb = keyboard();
+        let r = build(&[base, other], &[base]).unwrap();
+        kb.event(&r, 160, false);
+        kb.event(&r, 164, false);
+        assert_eq!(kb.event(&r, 115, false), Action::Block);
+        assert_eq!(kb.hit, Some(other));
+        kb.event(&r, 115, true);
+        kb.event(&r, 162, false);
+        assert_eq!(kb.event(&r, 115, false), Action::Block);
+        assert_eq!(kb.hit, Some(base));
+        let e = Chord {
+            mods: CTRL,
+            key: ESC,
+        };
+        assert_eq!(
+            kb.event(&build(&[e], &[e]).unwrap(), ESC, false),
+            Action::Pass
+        );
+        let f = compile(&[Chord { mods: 0, key: F11 }]).unwrap();
+        let mut k = keyboard();
+        k.event(&f, F11, false);
+        k.event(&f, 162, false);
+        k.event(&f, 160, false);
+        assert_eq!(k.event(&f, F11, false), Action::Stop);
+    }
+    #[test]
+    fn trigger_press_repeats_and_release_stay_paired() {
+        let mut kb = keyboard();
+        let r = [0; 256];
+        assert!(!kb.take_trigger(120));
+        kb.event(&r, 162, false);
+        kb.event(&r, 160, false);
+        assert!(kb.take_trigger(120));
+        assert!(!kb.take_trigger(120));
+        assert_eq!(kb.event(&r, 120, false), Action::Repeat);
+        assert_eq!(kb.event(&r, 120, true), Action::Repeat);
+        assert_eq!(kb.event(&r, 122, false), Action::Stop);
+    }
     #[test]
     fn scan_omits_reserved_keys() {
         let all: Vec<_> = candidates().collect();

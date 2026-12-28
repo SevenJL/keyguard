@@ -13,6 +13,7 @@ async function run(){
     let requests=0;
     await p.route('https://api.github.com/**',async route=>{
       requests++;
+      if(requests===1)return route.fulfill({status:403,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Expose-Headers':'X-RateLimit-Remaining','X-RateLimit-Remaining':'0'},body:'{}'});
       await route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':'*'},json:{tag_name:'v0.10.0'}});
     });
     await p.addInitScript(()=>{
@@ -20,6 +21,8 @@ async function run(){
       const s=window.mock={active:false,count:0,paused:0,scans:0,run:false};
       window.__TAURI__={core:{invoke:async(cmd,args)=>{
         switch(cmd) {
+          case 'validate_config':return;
+          case 'tray_start':return false;
           case 'scan': {
             const scans=[
               {busy:[tab,win,a],uncertain:[]},
@@ -39,7 +42,7 @@ async function run(){
           case 'statistics': return [[tab,2],[win,3]];
           case 'startup': if(args)s.run=args.enabled;return s.run;
           case 'export_config': s.backup=args.data;return true;
-          case 'version':return '0.3.0';
+          case 'version':return '0.4.0';
           case 'language':s.en=args.english;return;
           case 'open_release':s.opened=true;return;
           default:throw Error(cmd);
@@ -138,8 +141,11 @@ async function run(){
     assert.equal(await text('#chosenCount'),'1');
     await click('#settings');
     await click('#checkUpdate');
+    await wait('#updateState','限流');
+    assert.ok(await el('#releasePage').isVisible());
+    await click('#checkUpdate');
     await wait('#updateState','0.10.0');
-    assert.equal(requests,1);
+    assert.equal(requests,2);
     await click('#releasePage');
     assert.ok(await p.evaluate(()=>mock.opened));
     await p.emulateMedia({colorScheme:'dark'});

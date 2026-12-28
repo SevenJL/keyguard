@@ -5,7 +5,7 @@ let recording = false, testSerial = 0;
 const recordText = $('record').querySelector('span');
 function captureUI(value) {
   recording = value;
-  recordText.textContent = value ? (en?'Cancel recording':'取消录入') : tr('录入快捷键');
+  recordText.textContent = value ? (local('取消录入','Cancel recording','取得を中止')) : tr('录入快捷键');
   for (const control of [...$('mods').children,$('key'),$('tryRule'),$('save')]) control.disabled = value;
   if (!value) preview();
 }
@@ -13,7 +13,7 @@ async function cancelRecording() {
   if (!recording) return;
   testSerial++;
   captureUI(false);
-  $('recordNote').textContent = en?'Recording canceled':'已取消录入';
+  $('recordNote').textContent = local('已取消录入','Recording canceled','取得を中止しました');
   await invoke('cancel_capture').catch(()=>{});
 }
 $('custom').addEventListener('close',cancelRecording);
@@ -23,19 +23,19 @@ $('record').onclick = async () => {
   const serial=++testSerial;
   captureUI(true);
   $('testResult').textContent='';
-  $('recordNote').textContent = en?'Press one shortcut and release within 8s. Esc cancels.':'请在 8 秒内按下并松开组合键，Esc 取消。';
+  $('recordNote').textContent = local('请在 8 秒内按下并松开组合键，Esc 取消。','Press one shortcut and release within 8s. Esc cancels.','8 秒以内にキーを押して離してください。Esc でキャンセル。');
   try {
     const entry=await invoke('capture');
     if (serial!==testSerial) return;
     if (!entry || invalid(entry)) {
-      $('recordNote').textContent = en?'Canceled, timed out or unsupported.':'已取消、超时或组合不支持。';
+      $('recordNote').textContent = local('已取消、超时或组合不支持。','Canceled, timed out or unsupported.','キャンセル、時間切れ、または未対応です。');
       return;
     }
     for (const b of $('mods').children) b.ariaPressed=String(Boolean(entry.mods & Number(b.value)));
     $('key').value=String(entry.key);
-    $('recordNote').textContent = en?'Captured. Review the shortcut below.':'录入完成，请确认下方组合。';
-  } catch {
-    $('recordNote').textContent=en?'Capture failed. Choose keys manually.':'录入失败，请手动选择。';
+    $('recordNote').textContent = local('录入完成，请确认下方组合。','Captured. Review the shortcut below.','下のキーを確認してください。');
+  } catch(e) {
+    $('recordNote').textContent=String(e)==='releaseKeys'?tr('请松开所有按键，再开始录入'):local('录入失败，请手动选择。','Capture failed. Choose keys manually.','手動で選んでください。');
   } finally {
     if (serial===testSerial) captureUI(false);
   }
@@ -50,14 +50,13 @@ $('testPanel').onclick = () => {
 $('tryRule').onclick = async () => {
   const entry=customKey(), serial=++testSerial;
   try {
-    const hit=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord)});
+    const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(current()?.flex??[]).map(chord)});
     if (serial!==testSerial || idOf(customKey())!==idOf(entry)) return;
-    const name = config.automatic ? config.games[editing]?.name : tr('全局');
-    const result = hit ? (en?'Would block · ':'预计拦截 · ')+keysOf(idOf(hit)).join(' + ')
-      : (en?'Would pass':'预计放行');
-    $('testResult').textContent = [name,result].filter(Boolean).join(' · ');
-    $('testResult').classList.toggle('hit',Boolean(hit));
-  } catch { $('testResult').textContent=en?'Test unavailable':'无法测试此组合'; }
+    const hit=outcome?.main??(outcome?.key?outcome:null);
+    const result=hit ? tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ') : tr('预计放行')+' · '+names[entry.key];
+    $('testResult').textContent=[currentName(),outcome?.win?tr('Win 被拦截'):'',result].filter(Boolean).join(' · ');
+    $('testResult').classList.toggle('hit',Boolean(hit||outcome?.win));
+  } catch { $('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
 };
 
 async function setPause(seconds) {
@@ -65,7 +64,7 @@ async function setPause(seconds) {
   pending=true;
   revision++;
   try { sync(await invoke('pause',{seconds})); }
-  catch { notify(en?'Could not change timer':'无法更改暂停时间'); }
+  catch { notify(local('无法更改暂停时间','Could not change timer','時間を変更できません')); }
   finally { pending=false; renderStatus(); }
 }
 $('pauseBtn').onclick = () => paused ? setPause(0) : $('pauseDialog').showModal();
@@ -77,9 +76,16 @@ for (const button of document.querySelectorAll('[data-sec]')) button.onclick=()=
 async function displayStats() {
   if (!$('statistics').open) return;
   try {
-    const rows=(await invoke('statistics')).sort((a,b)=>b[1]-a[1]);
+    const [all,groups]=await Promise.all([invoke('statistics'),invoke('game_counts').catch(()=>[])]);
+    const group=$('group'), name=group.value;
+    if([...group.options].slice(1).map(o=>o.value).join('\n')!==groups.map(g=>g[0]).join('\n')){
+      group.replaceChildren(new Option(tr('全部配置'),''),...groups.map(([n])=>new Option(n,n)));
+      group.value=name;
+    }
+    group.hidden=!groups.length;
+    const rows=(groups.find(([n])=>n===name)?.[1]??all).sort((a,b)=>b[1]-a[1]);
     const total=rows.reduce((n,row)=>n+row[1],0);
-    $('totals').textContent=en?total+' blocked · '+rows.length+' shortcuts':'累计拦截 '+total+' 次 · '+rows.length+' 个组合';
+    $('totals').textContent=total+local(' 次拦截',' blocked',' 回遮断')+' · '+rows.length+local(' 个组合',' shortcuts',' 件');
     const chart=document.createDocumentFragment();
     for (const [rule,num] of rows) {
       const row=document.createElement('div');
@@ -91,10 +97,11 @@ async function displayStats() {
       row.append(combo(idOf(rule)),bar,n);
       chart.append(row);
     }
-    if (!total) chart.append(en?'No shortcuts blocked yet.':'本轮尚无拦截记录。');
+    if (!total) chart.append(local('本轮尚无拦截记录。','No shortcuts blocked yet.','まだ遮断していません。'));
     $('chart').replaceChildren(chart);
-  } catch { $('totals').textContent=en?'Statistics unavailable':'暂时无法读取统计'; }
+  } catch { $('totals').textContent=local('暂时无法读取统计','Statistics unavailable','統計を取得できません'); }
 }
+$('group').onchange=displayStats;
 let statsTimer;
 $('report').onclick=()=>{
   $('statistics').showModal();
@@ -106,10 +113,11 @@ $('statistics').onclose=()=>clearInterval(statsTimer);
 // Backups contain profiles only, never preferences, startup options or counters.
 function validateBackup(data) {
   function check(ok) { if (!ok) throw new Error('Invalid backup'); }
-  check(data?.format==='keyguard-1');
+  check(['keyguard-1','keyguard-2'].includes(data?.format));
   const c=data.config;
   check(typeof c.automatic==='boolean' && typeof c.fullscreen==='boolean' && !(c.automatic && c.fullscreen));
-  check(Array.isArray(c.games));
+  check(Array.isArray(c.games) && (c.games_full===undefined||typeof c.games_full==='boolean'));
+  check(c.exclude===undefined||Array.isArray(c.exclude)&&c.exclude.every(validPath));
   const paths=new Set(), titles=new Set();
   const rules=ids=>{
     check(Array.isArray(ids) && ids.length===new Set(ids).size && ids.every(id=>
@@ -117,6 +125,7 @@ function validateBackup(data) {
     return ids;
   };
   for (const game of c.games) {
+    check(game.disabled===undefined||typeof game.disabled==='boolean');
     check(typeof game.name==='string' && game.name.trim().length && game.name.length<=40 && !/[\x00-\x1f]/.test(game.name));
     const title=game.name.trim().toLowerCase();
     check(!titles.has(title));
@@ -127,10 +136,19 @@ function validateBackup(data) {
       paths.add(pathKey(path));
     }
   }
-  return wire(c,rules);
+  const out=wire(c,rules);
+  for(const part of [out,...out.games]) check(part.flex.every(id=>part.selected.includes(id)&&id!=='0:91'));
+  return out;
 }
-let staged=null;
+let staged=null, importSerial=0;
+const undoKey='keyguard.undo';
+function rememberPrevious(){
+  localStorage.removeItem('keyguard.autoGames');
+  try { localStorage.setItem(undoKey,JSON.stringify(config));return true; }
+  catch {localStorage.removeItem(undoKey);return false;}
+}
 function clearImport() {
+  importSerial++;
   staged=null;
   $('importBox').hidden=true;
   $('file').value='';
@@ -139,51 +157,78 @@ function clearImport() {
 function reportOption(text) { $('optionsMsg').textContent=text; }
 $('cancelImport').onclick=clearImport;
 $('options').onclose=clearImport;
-$('export').onclick=async()=>{
+async function saveBackup(share){
   try {
-    const data=JSON.stringify({format:'keyguard-1',config},null,2);
-    if (await invoke('export_config',{data})) reportOption(en?'Backup saved':'配置已导出');
-  } catch (e) { reportOption(String(e)); }
-};
+    const payload=share?{format:'keyguard-rules-1',selected:current().selected,flex:current().flex}:{format:'keyguard-2',config};
+    if (await invoke('export_config',{data:JSON.stringify(payload)})) reportOption(tr('配置已导出'));
+  } catch (e) { reportOption(errorText(e)); }
+}
+$('export').onclick=()=>saveBackup(false);
+$('share').onclick=()=>saveBackup(true);
 $('import').onclick=()=>{
   clearImport();
-  if (active) return reportOption(en?'Stop protection before importing.':'请先解除保护再导入。');
+  if (active) return reportOption(tr('请先解除保护再导入。'));
   $('file').click();
 };
-$('file').onchange=async()=>{
-  const file=$('file').files[0];
-  if (!file) return;
+async function stageBackup(source,undo=false){
+  const serial=++importSerial;
+  reportOption('');
   try {
-    if (file.size>1048576) throw Error('Too large');
-    const c=validateBackup(JSON.parse(await file.text()));
-    if (!$('options').open || active) return;
-    staged=c;
-    reportOption('');
-    $('importSummary').textContent=(en?'Replace local profiles? ':'将替换现有配置。')+
-      tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length+(en?' games':' 款游戏');
-    for (const item of [{name:tr('全局'),selected:c.selected,paths:[]},...c.games]) {
+    const data=await source;
+    const shared=data.format==='keyguard-rules-1';
+    if(shared){
+      const copy=structuredClone(config);
+      Object.assign(current(copy),{selected:data.selected,flex:data.flex??[]});
+      data.config=copy;
+      data.format='keyguard-2';
+    }
+    const c=validateBackup(data);
+    await invoke('validate_config',{config:nativeConfig(c)});
+    if (!$('options').open || active || serial!==importSerial) return;
+    staged={c,index:shared?editing:0};
+    $('importSummary').textContent=shared?tr('替换当前规则')+' · '+currentName():
+      (undo?tr('撤销上次修改'):tr('将替换现有配置。'))+ ' · '+
+      tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length;
+    const parts=shared?[{...current(c),name:currentName(),paths:[]}]:[{...c,name:tr('全局'),paths:[]},...c.games];
+    $('importDetail').replaceChildren();
+    if(!shared) $('importDetail').append([c.games_full?tr('仅全屏'):'',...c.exclude.map(v=>'− '+v)].filter(Boolean).join('\n'));
+    for (const item of parts) {
       const line=document.createElement('div');
-      const ruleNames=item.selected.map(id=>keysOf(id).join('+')).join(', ');
-      line.textContent=[item.name+' · '+item.selected.length,...item.paths,ruleNames].join('\n');
+      const ruleNames=item.selected.map(id=>keysOf(id).join('+')+(item.flex.includes(id)?' ('+tr('包含匹配')+')':'')).join(', ');
+      line.textContent=[(item.disabled?'⏸ ':'')+item.name+' · '+item.selected.length,...item.paths,ruleNames].join('\n');
       $('importDetail').append(line);
     }
     $('importBox').hidden=false;
+    $('applyImport').scrollIntoView({block:'nearest'});
   } catch {
+    if(serial!==importSerial)return;
     clearImport();
-    reportOption(en?'Invalid backup. Check size (1 MiB max), paths and shortcuts.':'备份无效，请检查文件大小（最多 1 MiB）、重复路径或保留组合。');
+    reportOption(tr('备份无效，请检查文件大小、路径或保留组合。'));
   }
+}
+$('file').onchange=()=>{
+  const file=$('file').files[0];
+  if(file)stageBackup(file.size>1048576?null:file.text().then(JSON.parse));
+};
+$('undo').onclick=()=>{
+  clearImport();
+  const data=localStorage.getItem(undoKey);
+  if(!data)return reportOption(tr('暂无可撤销的修改'));
+  stageBackup(Promise.resolve().then(()=>({format:'keyguard-2',config:JSON.parse(data)})),true);
 };
 $('applyImport').onclick=()=>{
   if (!staged || active || pending) return;
-  try { localStorage.setItem(storage,JSON.stringify(staged)); }
-  catch { return reportOption(en?'Save failed. Original profiles kept.':'保存失败，已保留原配置。'); }
-  config=staged;
+  try {
+    if(!rememberPrevious()) throw Error();
+    localStorage.setItem(storage,JSON.stringify(staged.c));
+  }catch{return reportOption(tr('保存失败，已保留原配置。'));}
+  config=staged.c;
+  changeEditor(staged.index);
   clearImport();
-  changeEditor(0);
   switchTab('common');
   renderStatus();
   $('options').close();
-  notify(en?'Profiles imported. Protection is off.':'已导入配置，保护保持关闭。');
+  notify(tr('已导入配置，保护保持关闭。'));
 };
 
 const scheme=matchMedia('(prefers-color-scheme: dark)');
@@ -200,33 +245,49 @@ $('theme').onchange=()=>{
   localStorage.setItem('keyguard.theme',$('theme').value);
   applyTheme();
 };
-$('language').value=en?'en':'zh';
+$('language').value=locale;
 $('language').onchange=()=>{
   localStorage.setItem('keyguard.language',$('language').value);
   location.reload();
 };
-invoke('language',{english:en}).catch(()=>{});
-$('settings').onclick=async()=>{
-  reportOption('');
-  $('autorun').disabled=true;
-  $('import').disabled=active || pending;
-  $('options').showModal();
-  try {
-    $('autorun').checked=await invoke('startup');
-    $('autorun').disabled=false;
-  } catch {reportOption(en?'Startup setting unavailable':'无法读取登录启动设置');}
+invoke('language',{english:en,locale}).catch(()=>{});
+const consentKey=()=>JSON.stringify(wire(config,ids=>ids));
+function authorizedGames(){
+  return localStorage.getItem('keyguard.autoGames')===consentKey();
+}
+function displayStartup(value){
+  $('autorun').checked=value==='current'||value===true;
+  $('stale').hidden=value!=='stale';
+  $('autoGames').disabled=!$('autorun').checked||!config.automatic||!usable(config);
+  $('autoGames').checked=authorizedGames()&&!$('autoGames').disabled;
+}
+$('autoGames').onchange=()=>{
+  if($('autoGames').checked)localStorage.setItem('keyguard.autoGames',consentKey());
+  else localStorage.removeItem('keyguard.autoGames');
 };
-$('autorun').onchange=async()=>{
+async function startup(enabled){
   const box=$('autorun');
   box.disabled=true;
   try {
-    box.checked=await invoke('startup',{enabled:box.checked});
-    reportOption(en?'Startup setting saved. Protection starts off.':'登录启动设置已保存。启动时保护默认关闭。');
-  } catch {
-    box.checked=!box.checked;
-    reportOption(en?'Could not change startup setting':'无法更改登录启动设置');
-  } finally { box.disabled=false; }
+    const value=await invoke('startup',enabled===undefined?undefined:{enabled});
+    if(enabled===false)localStorage.removeItem('keyguard.autoGames');
+    displayStartup(value);
+    if(enabled!==undefined)reportOption(tr('登录启动设置已保存'));
+    box.disabled=false;
+  } catch (e) {
+    displayStartup(false);
+    reportOption(tr(String(e)==='longStartup'?'登录启动路径过长':'无法更改登录启动设置'));
+  }
+}
+$('settings').onclick=()=>{
+  reportOption('');
+  $('autoGames').disabled=true;
+  $('options').showModal();
+  startup();
 };
+$('autorun').onchange=()=>startup($('autorun').checked);
+$('delRun').onclick=()=>startup(false);
+$('fixRun').onclick=()=>startup(true);
 $('autoCheck').checked=localStorage.getItem('keyguard.autoCheck')==='yes';
 $('autoCheck').onchange=()=>localStorage.setItem('keyguard.autoCheck',$('autoCheck').checked?'yes':'no');
 const appVersion=invoke('version').catch(()=>null);
@@ -238,27 +299,31 @@ function newer(a,b) {
 }
 async function checkUpdate(automatic=false) {
   $('checkUpdate').disabled=true;
-  $('updateState').textContent=en?'Checking GitHub…':'正在检查 GitHub…';
+  $('updateState').textContent=local('正在检查 GitHub…','Checking GitHub…','GitHub を確認中…');
   try {
     const current=await appVersion;
     const response=await fetch('https://api.github.com/repos/SevenJL/keyguard/releases/latest',
       {credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(response.status===429 || (response.status===403 && response.headers.get('x-ratelimit-remaining')==='0'))throw Error('limited');
     if (!response.ok || !current) throw Error('Unavailable');
     const {tag_name:tag}=await response.json();
     if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw Error('Invalid tag');
     const available=newer(tag.slice(1),current);
-    const message=available ? (en?'Available · ':'发现新版 · ')+tag : (en?'Up to date':'已是最新版');
+    const message=available ? (local('发现新版 · ','Available · ','更新あり · '))+tag : (local('已是最新版','Up to date','最新版です'));
     $('updateState').textContent=message;
+    $('releasePage').textContent=tr('查看新版');
     $('releasePage').hidden=!available;
     $('checkUpdate').hidden=available;
     $('settings').classList.toggle('update',available);
     if (automatic && available) notify(message);
-  } catch {
-    $('updateState').textContent=en?'Check failed. Try again later.':'检查失败，请稍后再试。';
+  } catch(e) {
+    $('releasePage').hidden=false;
+    $('releasePage').textContent=local('发布页','Releases','リリース');
+    $('updateState').textContent=e.message==='limited'?local('GitHub 限流，请稍后重试','GitHub rate limit. Retry later.','GitHub の回数制限です'):local('检查失败，请稍后再试。','Check failed. Try again later.','後でもう一度お試しください。');
   } finally { $('checkUpdate').disabled=false; }
 }
 $('checkUpdate').onclick=()=>checkUpdate();
-$('releasePage').onclick=()=>invoke('open_release').catch(()=>reportOption(en?'Cannot open browser':'无法打开浏览器'));
+$('releasePage').onclick=()=>invoke('open_release').catch(()=>reportOption(local('无法打开浏览器','Cannot open browser','ブラウザーを開けません')));
 if ($('autoCheck').checked && !sessionStorage.getItem('keyguard.checked')) {
   sessionStorage.setItem('keyguard.checked','1');
   checkUpdate(true);

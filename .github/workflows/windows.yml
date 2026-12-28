@@ -34,6 +34,14 @@ jobs:
             node --check $file.FullName
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
+      - name: Run Edge UI regression tests
+        run: |
+          npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($test in 'ui','tools','studio') {
+            node "tests/$test.cjs"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
       - name: Lint Rust
         run: cargo +stable clippy --release --locked --all-targets -- -D warnings
       - name: Run tests
@@ -50,6 +58,10 @@ jobs:
           }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/keyguard.exe "dist/$name"
+          $notes = Get-Content CHANGELOG.md -Raw -Encoding utf8
+          $heading = '(?ms)^## \[' + [regex]::Escape($version) + '\][^\n]*\n(.*?)(?=^## |\z)'
+          $section = [regex]::Match($notes, $heading).Groups[1].Value.Trim()
+          [IO.File]::WriteAllText("$PWD/dist/changes.md", $section)
           $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", "$hash  $name`n", [Text.Encoding]::ASCII)
       - name: Upload Windows build
@@ -60,6 +72,7 @@ jobs:
           path: |
             dist/KeyGuard-windows-x64.exe
             dist/SHA256SUMS.txt
+            dist/changes.md
           if-no-files-found: error
           retention-days: 30
 
@@ -114,9 +127,8 @@ jobs:
           [下载 Windows x64 EXE](https://github.com/$GH_REPO/releases/download/$TAG/$exe) · [使用指南](https://github.com/$GH_REPO/blob/$TAG/docs/usage.md)
 
           下载后直接运行，需要 WebView2 运行时。此版本未经代码签名。
-          支持全局、指定游戏、全屏三种模式。全屏模式共用全局规则，也适用于全屏视频。
-          可对比两次扫描、录入和测试组合键、查看按键统计，或暂停保护 10、30、60 秒。
-          设置中可备份和导入配置、切换中英文与主题。登录启动到托盘和启动时检查更新默认关闭。
+          $(cat changes.md)
+
           按 **Ctrl + Shift + F11** 可紧急解除。详情见[更新记录](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)。
 
           SHA-256

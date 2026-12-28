@@ -12,15 +12,26 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::GetAsyncKeyState, WindowsAndMessaging::*},
 };
 
+#[derive(serde::Serialize)]
+pub struct Outcome {
+    pub main: Option<Chord>,
+    pub win: bool,
+}
+
 #[tauri::command]
-pub fn test_rule(chord: Chord, selected: Vec<Chord>) -> Result<Option<Chord>, String> {
+pub fn test_rule(chord: Chord, selected: Vec<Chord>, flex: Vec<Chord>) -> Result<Outcome, String> {
+    simulate(chord, selected, flex)
+}
+
+fn simulate(chord: Chord, selected: Vec<Chord>, flex: Vec<Chord>) -> Result<Outcome, String> {
     if !chord.allowed() {
-        return Err("Unsupported shortcut".into());
+        return Err("invalidRule".into());
     }
-    if selected.is_empty() {
-        return Ok(None);
-    }
-    let rules = keys::compile(&selected)?;
+    let rules = if selected.is_empty() {
+        [0; 256]
+    } else {
+        keys::build(&selected, &flex)?
+    };
     let mut kb = Keyboard::new([false; 256]);
     let mut win = None;
     for (flag, key) in [(CTRL, 162), (ALT, 164), (SHIFT, 160), (WIN, LWIN)] {
@@ -32,13 +43,17 @@ pub fn test_rule(chord: Chord, selected: Vec<Chord>) -> Result<Option<Chord>, St
         }
     }
     kb.event(&rules, chord.key, false);
-    Ok(kb.hit.or(win))
+    Ok(Outcome {
+        main: kb.hit,
+        win: win.is_some(),
+    })
 }
 
 struct Picker {
     owner: usize,
     keyboard: Keyboard,
-    win: bool,
+    win: Option<u8>,
+    mixed: bool,
     result: Option<Chord>,
     finished: bool,
     deadline: Instant,
@@ -49,13 +64,21 @@ impl Picker {
         Self {
             owner,
             keyboard: Keyboard::new([false; 256]),
-            win: false,
+            win: None,
+            mixed: false,
             result: None,
             finished: false,
             deadline: Instant::now() + Duration::from_secs(8),
         }
     }
     fn key(&mut self, key: u8, up: bool) -> bool {
+        self.keyboard.event(&[0; 256], key, up);
+        let mods = self.keyboard.modifiers();
+        if !up && (Chord { mods, key }).escape_route() {
+            self.result = None;
+            self.finished = true;
+            return false;
+        }
         if let Some(c) = self.result {
             if key == c.key {
                 self.finished = up;
@@ -63,15 +86,24 @@ impl Picker {
             }
             return false;
         }
-        self.keyboard.event(&[0; 256], key, up);
-        let mods = self.keyboard.modifiers();
         if matches!(key, LWIN | RWIN) {
-            if up && self.win {
-                self.result = Some(Chord { key: LWIN, mods: 0 });
+            if up {
+                // Never swallow a release whose press preceded capture.
+                if self.win != Some(key) {
+                    return false;
+                }
+                if !self.mixed && mods == 0 {
+                    self.result = Some(Chord { key: LWIN, mods: 0 });
+                }
                 self.finished = true;
+            } else {
+                self.mixed |= mods & !WIN != 0 || self.win.is_some_and(|vk| vk != key);
+                self.win = Some(key);
             }
-            self.win = !up;
             return true;
+        }
+        if self.win.is_some() && matches!(key, 160..=165) {
+            self.mixed = true;
         }
         if up || matches!(key, 160..=165) {
             return false;
@@ -79,7 +111,7 @@ impl Picker {
         let c = Chord { key, mods };
         if !c.allowed() {
             self.finished = true;
-            return !c.escape_route();
+            return true;
         }
         self.result = Some(c);
         true
@@ -125,14 +157,11 @@ fn listen(owner: usize) -> Result<Option<Chord>, String> {
             return Ok(None);
         }
         let mut msg = MSG::default();
-        // A modifier may already be down when the user clicks Record.
-        // In particular, Ctrl + Shift + F11 must still reach the emergency stop.
-        let mut picker = Picker::new(owner);
-        for key in [LWIN, RWIN, 160, 161, 162, 163, 164, 165] {
-            if GetAsyncKeyState(key.into()) < 0 {
-                picker.keyboard.event(&[0; 256], key, false);
-            }
+        // Require a clean boundary, including non-modifiers held before the click.
+        if (8..=254).any(|key| GetAsyncKeyState(key) < 0) {
+            return Err("releaseKeys".into());
         }
+        let picker = Picker::new(owner);
         let hook = SetWindowsHookExW(
             WH_KEYBOARD_LL,
             Some(one_key),
@@ -191,6 +220,24 @@ mod tests {
         assert!(p.finished && p.result.is_none());
     }
     #[test]
+    fn release_without_press_and_mixed_win_are_safe() {
+        let mut p = Picker::new(0);
+        assert!(!p.key(LWIN, true));
+        p.key(162, false);
+        p.key(LWIN, false);
+        p.key(LWIN, true);
+        assert!(p.finished && p.result.is_none());
+    }
+    #[test]
+    fn reserved_keys_interrupt_capture_even_while_holding_f11() {
+        let mut p = Picker::new(0);
+        assert!(p.key(122, false));
+        p.key(162, false);
+        p.key(160, false);
+        assert!(!p.key(122, false));
+        assert!(p.finished && p.result.is_none());
+    }
+    #[test]
     fn picker_and_rule_simulation() {
         let mut p = Picker::new(0);
         p.key(164, false);
@@ -204,20 +251,19 @@ mod tests {
                 key: 115
             }
         );
-        assert_eq!(test_rule(c, vec![c]).unwrap(), Some(c));
-        assert_eq!(test_rule(c, vec![]).unwrap(), None);
+        assert_eq!(test_rule(c, vec![c], vec![]).unwrap().main, Some(c));
+        assert_eq!(test_rule(c, vec![], vec![]).unwrap().main, None);
         let w = Chord { mods: 0, key: LWIN };
-        assert_eq!(
-            test_rule(
-                Chord {
-                    mods: WIN,
-                    key: b'D'
-                },
-                vec![w]
-            )
-            .unwrap(),
-            Some(w)
-        );
+        let result = test_rule(
+            Chord {
+                mods: WIN,
+                key: b'D',
+            },
+            vec![w],
+            vec![],
+        )
+        .unwrap();
+        assert!(result.win && result.main.is_none());
         let mut p = Picker::new(0);
         p.key(RWIN, false);
         p.key(RWIN, true);
