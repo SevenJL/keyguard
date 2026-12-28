@@ -1,5 +1,10 @@
 # 更新记录
 
+## [0.1.1](https://github.com/SevenJL/keyguard/releases/tag/v0.1.1) · 2026-12-28 · 组合键修复
+
+- 修复禁用 Win 后同时按住 Win 可能导致 Alt + Tab、Alt + F4 和 Ctrl + Esc 漏拦截的问题。单独指定的 Win 组合仍然匹配。
+- 组合键搜索支持任意修饰键顺序。开启和解除保护时，列表提示会同步刷新。
+
 ## [0.1.0](https://github.com/SevenJL/keyguard/releases/tag/v0.1.0) · 2026-12-28 · 首个正式版本
 
 - 提供 24 项常用快捷键预设，支持搜索、手动添加组合和本地保存选择。

@@ -41,6 +41,8 @@ cargo build --release --locked
 
 Changes take effect immediately while protection is on. Removing the last rule stops protection. Modifier combinations match exactly, so Alt + Shift + Tab needs a separate rule from Alt + Tab.
 
+Holding a blocked Windows key keeps other rules such as Alt + Tab in effect. Search accepts shortcut modifiers in any order.
+
 ## Scope and privacy
 
 At startup and on request, KeyGuard briefly tries to register 1,601 candidate shortcuts, releasing each successful registration immediately. Results can include system reservations. Scanning cannot identify owners or enumerate every in-game binding or firmware shortcut.

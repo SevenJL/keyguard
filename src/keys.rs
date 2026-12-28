@@ -121,7 +121,17 @@ impl Keyboard {
         let blocked = if win {
             rules[LWIN as usize] != 0
         } else {
-            rules[i] & (1 << mods) != 0
+            // Match explicit Win chords first, then what the foreground app sees.
+            // A Win key already held when protection started may have passed through.
+            let visible = if [LWIN, RWIN]
+                .iter()
+                .any(|&vk| self.down[vk as usize] && !self.suppressed[vk as usize])
+            {
+                mods
+            } else {
+                mods & !WIN
+            };
+            rules[i] & ((1 << mods) | (1 << visible)) != 0
         };
         if blocked {
             self.suppressed[i] = true;
@@ -165,6 +175,48 @@ mod tests {
             assert_eq!(kb.event(&r, k, false), Action::Block);
             assert_eq!(kb.event(&[0; 256], k, true), Action::Repeat);
         }
+    }
+
+    #[test]
+    fn hidden_win_does_not_disable_other_rules() {
+        for win in [LWIN, RWIN] {
+            for (modifier, mods, main) in [(164, ALT, 9), (165, ALT, 115), (162, CTRL, ESC)] {
+                let mut kb = keyboard();
+                let r =
+                    compile(&[Chord { mods: 0, key: LWIN }, Chord { mods, key: main }]).unwrap();
+                assert_eq!(kb.event(&r, win, false), Action::Block);
+                assert_eq!(kb.event(&r, modifier, false), Action::Pass);
+                assert_eq!(kb.event(&r, main, false), Action::Block);
+                assert_eq!(kb.event(&r, win, true), Action::Repeat);
+                assert_eq!(kb.event(&r, main, true), Action::Repeat);
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_win_chords_and_visible_modifiers_are_preserved() {
+        let r = compile(&[
+            Chord { mods: 0, key: LWIN },
+            Chord {
+                mods: WIN,
+                key: b'G',
+            },
+            Chord { mods: ALT, key: 9 },
+        ])
+        .unwrap();
+        let mut kb = keyboard();
+        kb.event(&r, LWIN, false);
+        assert_eq!(kb.event(&r, b'G', false), Action::Block);
+        assert_eq!(kb.event(&r, b'D', false), Action::Pass);
+        kb.event(&r, 160, false);
+        kb.event(&r, 164, false);
+        assert_eq!(kb.event(&r, 9, false), Action::Pass);
+        let mut held = [false; 256];
+        held[LWIN as usize] = true;
+        let mut kb = Keyboard::new(held);
+        kb.event(&r, RWIN, false);
+        kb.event(&r, 164, false);
+        assert_eq!(kb.event(&r, 9, false), Action::Pass);
     }
 
     #[test]

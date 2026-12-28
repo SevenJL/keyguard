@@ -74,6 +74,7 @@ function combo(id) {
 }
 
 function renderStatus() {
+  renderHint();
   document.body.classList.toggle('active', active);
   $('state').textContent = active ? '保护中' : '未开启';
   $('powerBtn').disabled = !ready || pending || (!active && !chosen.size);
@@ -89,20 +90,30 @@ function renderStatus() {
     : '尚未完成扫描';
 }
 
-function renderList() {
-  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed',b.dataset.tab===tab));
+function renderHint() {
   $('hint').textContent = tab==='found' ? '含系统保留项，无法识别占用程序'
     : tab==='chosen' ? '取消勾选即可从列表移除'
     : active ? '修改后立即生效' : '勾选需要拦截的快捷键';
+}
+
+function renderList() {
+  renderHint();
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed',b.dataset.tab===tab));
   const source = tab==='found' ? found : tab==='chosen' ? chosen : common;
   const normalize = s => s.toLowerCase().replace(/[\s+]/g,'');
-  const filter = normalize($('query').value);
+  const query = $('query').value.trim().toLowerCase();
+  const filter = normalize(query);
+  const tokens = query.split(/[\s+]+/).filter(Boolean);
+  const chordSearch = tokens.length > 1 && tokens.some(t => modifiers.some(([,name]) => name.toLowerCase() === t));
   const rows = document.createDocumentFragment();
   for (const id of source) {
     const label = keysOf(id).join(' + ');
     const description = presets.get(id) || (found.has(id) ? '未知功能' : '自定义组合');
     const origin = tab==='found' ? '本机扫描' : presets.has(id) ? '常用预设' : found.has(id) ? '本机扫描' : '手动添加';
-    if (!normalize(label+' '+description+' '+origin).includes(filter)) continue;
+    if (chordSearch) {
+      const parts = label.toLowerCase().split(/[\s+]+/);
+      if (!tokens.every(t => parts.includes(t))) continue;
+    } else if (!normalize(label+' '+description+' '+origin).includes(filter)) continue;
     const row = document.createElement('label');
     row.className = 'row grid';
     const desc = document.createElement('span');
