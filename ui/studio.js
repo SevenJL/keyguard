@@ -110,6 +110,9 @@ function planCopy(merge){
       const flag=!next.includes(id)?'− ':!g.selected.includes(id)?'+ ':flex.includes(id)!==g.flex.includes(id)?'↔ ':'';
       return flag?[flag+keysOf(id).join('+')+(flex.includes(id)?' ('+tr('包含匹配')+')':'')]:[];
     });
+    for(const id of g.whitelist??[]){
+      if(!validException({selected:next,flex},id))changes.push('− '+exceptLabel()+' · '+profileChord(id));
+    }
     diff.push((g.name||tr('全局'))+' · '+(changes.join(', ')||tr('未变化')));
     return {index:batch?i:config.automatic?editing:-1,selected:next,flex};
   });

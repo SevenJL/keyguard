@@ -1,0 +1,14 @@
+#timing,#rehearsal{padding:10px 12px;margin:10px 0;border:1px solid var(--line);border-radius:10px;font-size:13px}
+#timing summary{color:var(--green);font-weight:600;cursor:pointer}
+.timingRow,.exceptionRow,#rehearsal{display:flex;align-items:center;gap:10px}
+.timingRow,.exceptionRow{margin:10px 0;justify-content:space-between}
+.timingRow label{min-width:0;flex:1}
+#timing input{display:block;width:100%;border:1px solid var(--line);padding:7px;margin-top:6px;border-radius:6px;background:transparent;color:inherit;font-size:14px}
+#timing select{margin:0;min-width:0;flex:1}
+#timing button,#rehearse{flex-shrink:0;font-size:13px}
+#rehearsalHelp{line-height:1.45;font-size:12px}
+#timingMessage:empty{display:none}
+#timingMessage{color:var(--green)}
+#exceptionList{max-height:22vh;overflow:auto;scrollbar-width:thin}
+#exceptionList .exceptionRow{border-top:1px solid var(--line);padding:5px 0;margin:0}
+#testResult{overflow-wrap:anywhere}

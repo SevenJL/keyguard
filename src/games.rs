@@ -1,4 +1,4 @@
-use crate::keys::{profile, Chord, Rules};
+use crate::keys::{profile, Chord, RuleOptions, Rules, EMPTY};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +20,10 @@ use windows_sys::{
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Game {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(flatten)]
+    pub options: RuleOptions,
     pub name: String,
     #[serde(default)]
     pub disabled: bool,
@@ -35,6 +39,10 @@ pub struct Game {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(flatten)]
+    pub options: RuleOptions,
+    #[serde(default)]
+    pub no_replay: bool,
     pub automatic: bool,
     #[serde(default)]
     pub fullscreen: bool,
@@ -95,7 +103,28 @@ fn check_paths(paths: &[String], seen: &mut BTreeSet<String>) -> Result<(), Stri
     Ok(())
 }
 
+impl Game {
+    fn rules(&self, no_replay: bool) -> Result<Rules, String> {
+        let rules = if self.selected.is_empty()
+            && self.flex.is_empty()
+            && self.double.is_empty()
+            && self.hold.is_empty()
+        {
+            EMPTY
+        } else {
+            profile(&self.selected, &self.flex, &self.double, &self.hold)?
+        };
+        self.options.configure(rules, no_replay)
+    }
+}
+
 impl Config {
+    pub fn rules(&self) -> Result<Rules, String> {
+        self.options.configure(
+            profile(&self.selected, &self.flex, &self.double, &self.hold)?,
+            self.no_replay,
+        )
+    }
     // Reuse the normalized paths built during validation for the foreground watcher.
     pub fn validate(&self) -> Result<BTreeSet<String>, String> {
         if self.automatic && self.fullscreen {
@@ -110,10 +139,14 @@ impl Config {
             || !self.double.is_empty()
             || !self.hold.is_empty()
         {
-            profile(&self.selected, &self.flex, &self.double, &self.hold)?;
+            self.rules()?;
+        } else {
+            self.options.configure(EMPTY, self.no_replay)?;
         }
         for game in &self.games {
-            if game.name.trim().is_empty()
+            if game.source_id.as_ref().is_some_and(|s| {
+                s.trim().is_empty() || s.chars().count() > 128 || s.chars().any(char::is_control)
+            }) || game.name.trim().is_empty()
                 || game.name.chars().any(char::is_control)
                 || game.name.encode_utf16().count() > 40
                 || game.paths.is_empty()
@@ -122,13 +155,7 @@ impl Config {
                 return Err("invalidGame".into());
             }
             check_paths(&game.paths, &mut seen)?;
-            if !game.selected.is_empty()
-                || !game.flex.is_empty()
-                || !game.double.is_empty()
-                || !game.hold.is_empty()
-            {
-                profile(&game.selected, &game.flex, &game.double, &game.hold)?;
-            }
+            game.rules(self.no_replay)?;
         }
         Ok(exclusions)
     }
@@ -139,7 +166,7 @@ impl Config {
             if game.disabled || game.selected.is_empty() {
                 continue;
             }
-            let rules = profile(&game.selected, &game.flex, &game.double, &game.hold)?;
+            let rules = game.rules(self.no_replay)?;
             for raw in &game.paths {
                 targets.insert(path_key(raw), (game.name.clone(), rules));
             }
@@ -427,6 +454,8 @@ mod tests {
             fullscreen: false,
             games: vec![
                 Game {
+                    source_id: None,
+                    options: Default::default(),
                     disabled: false,
                     flex: vec![],
                     double: vec![],
@@ -436,6 +465,8 @@ mod tests {
                     selected: vec![Chord { mods: 1, key: 9 }],
                 },
                 Game {
+                    source_id: None,
+                    options: Default::default(),
                     disabled: false,
                     flex: vec![],
                     double: vec![],
@@ -448,6 +479,30 @@ mod tests {
             selected: vec![],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn old_profiles_and_independent_game_overrides() {
+        let legacy = serde_json::json!({"automatic":true,"selected":[{"key":9,"mods":1}],
+          "games":[{"name":"Sample","paths":["C:\\Game.exe"],"selected":[{"key":9,"mods":1}],
+          "hold":[{"key":9,"mods":1}]}]});
+        let mut cfg: Config = serde_json::from_value(legacy).unwrap();
+        let path = path_key(r"C:\Game.exe");
+        let before = cfg.targets().unwrap()[&path].1;
+        assert_eq!((before.double_ms, before.hold_ms), (400, 800));
+        assert_ne!(before.masks[9] >> 48, 0);
+        cfg.games[0].options.hold_ms = Some(1500);
+        cfg.games[0].source_id = Some("steam:123".into());
+        cfg.no_replay = true;
+        let encoded = serde_json::to_string(&cfg).unwrap();
+        let restored: Config = serde_json::from_str(&encoded).unwrap();
+        let after = restored.targets().unwrap()[&path].1;
+        assert_eq!(restored.rules().unwrap().hold_ms, 800);
+        assert_eq!(after.hold_ms, 1500);
+        assert_eq!(after.masks[9] >> 48, 0);
+        assert_eq!(restored.games[0].source_id.as_deref(), Some("steam:123"));
+        cfg.games[0].source_id = Some("bad\nsource".into());
+        assert!(cfg.validate().is_err());
     }
 
     #[test]
@@ -536,7 +591,7 @@ mod tests {
         };
         let b = Binding {
             focus: Some(f),
-            rules: [0; 256],
+            rules: EMPTY,
             bucket: None,
         };
         assert!(b.applies(|| Some(f)));
@@ -568,7 +623,7 @@ mod tests {
                 .unwrap()
                 .as_ref()
                 .map(|b| b.rules)
-                .unwrap_or([0; 256])
+                .unwrap_or(EMPTY)
         };
         assert_eq!(guard.tray_label(), "等待游戏");
         guard.refresh(Some((a, path_key("C:/A/Game.exe"))));
@@ -583,12 +638,12 @@ mod tests {
         assert_eq!(keyboard.event(&rules(&guard), 9, false), Action::Pass);
         guard.refresh(Some((b, path_key("D:/B/Game.exe"))));
         assert_eq!(guard.tray_label(), "保护中 · B");
-        assert_eq!(rules(&guard)[20], 1);
-        assert_eq!(rules(&guard)[9], 0);
+        assert_eq!(rules(&guard).masks[20], 1);
+        assert_eq!(rules(&guard).masks[9], 0);
         guard.refresh(Some((b, path_key("D:/other/Game.exe"))));
         assert!(guard.status(false).game.is_none());
         guard.refresh(Some((a, path_key("C:/A/client.exe"))));
-        assert_eq!(rules(&guard)[9], 2);
+        assert_eq!(rules(&guard).masks[9], 2);
         guard.stop().unwrap();
         guard.refresh(Some((a, path_key("C:/A/Game.exe"))));
         assert!(!guard.active());

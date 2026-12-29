@@ -17,12 +17,24 @@ pub struct Outcome {
     pub main: Option<Chord>,
     pub win: bool,
     pub trigger: bool,
+    pub whitelisted: bool,
     pub unavailable: bool,
 }
 
 #[tauri::command]
-pub fn test_rule(chord: Chord, selected: Vec<Chord>, flex: Vec<Chord>) -> Result<Outcome, String> {
-    simulate(chord, selected, flex, crate::native::pass_trigger())
+pub fn test_rule(
+    chord: Chord,
+    selected: Vec<Chord>,
+    flex: Vec<Chord>,
+    whitelist: Option<Vec<Chord>>,
+) -> Result<Outcome, String> {
+    simulate(
+        chord,
+        selected,
+        flex,
+        crate::native::pass_trigger(),
+        whitelist.unwrap_or_default(),
+    )
 }
 
 fn simulate(
@@ -30,15 +42,21 @@ fn simulate(
     selected: Vec<Chord>,
     flex: Vec<Chord>,
     pass_key: u8,
+    whitelist: Vec<Chord>,
 ) -> Result<Outcome, String> {
     if !chord.allowed() {
         return Err("invalidRule".into());
     }
     let rules = if selected.is_empty() {
-        [0; 256]
+        keys::EMPTY
     } else {
         keys::build(&selected, &flex)?
     };
+    let rules = keys::RuleOptions {
+        whitelist,
+        ..Default::default()
+    }
+    .configure(rules, false)?;
     let mut kb = Keyboard::new([false; 256]);
     let mut win = None;
     for (flag, key) in [(CTRL, 162), (ALT, 164), (SHIFT, 160), (WIN, LWIN)] {
@@ -55,6 +73,7 @@ fn simulate(
     }
     Ok(Outcome {
         trigger,
+        whitelisted: !trigger && rules.exempts(chord),
         unavailable: kb.hit.is_some_and(|hit| !kb.can_pass(hit)),
         main: kb.hit,
         win: win.is_some(),
@@ -84,7 +103,7 @@ impl Picker {
         }
     }
     fn key(&mut self, key: u8, up: bool) -> bool {
-        self.keyboard.event(&[0; 256], key, up);
+        self.keyboard.event(&keys::EMPTY, key, up);
         let mods = self.keyboard.modifiers();
         if !up && (Chord { mods, key }).escape_route() {
             self.result = None;
@@ -250,12 +269,30 @@ mod tests {
         assert!(p.finished && p.result.is_none());
     }
     #[test]
+    fn practice_shows_exceptions_but_keeps_pass_trigger_priority() {
+        let trigger = Chord {
+            mods: CTRL | SHIFT,
+            key: 120,
+        };
+        let base = Chord {
+            mods: CTRL,
+            key: 120,
+        };
+        for (key, whitelisted) in [(0, true), (120, false)] {
+            let result = simulate(trigger, vec![base], vec![base], key, vec![trigger]).unwrap();
+            assert_eq!(result.whitelisted, whitelisted);
+            assert_eq!(result.trigger, !whitelisted);
+            assert_eq!(result.main, None);
+        }
+    }
+
+    #[test]
     fn simulate_uses_pass_priority_and_hidden_win() {
         let pass = Chord {
             mods: CTRL | SHIFT,
             key: 120,
         };
-        let out = simulate(pass, vec![pass], vec![], 120).unwrap();
+        let out = simulate(pass, vec![pass], vec![], 120, vec![]).unwrap();
         assert!(out.trigger && out.main.is_none());
         let desktop = Chord {
             mods: WIN,
@@ -266,6 +303,7 @@ mod tests {
             vec![Chord { mods: 0, key: LWIN }, desktop],
             vec![],
             120,
+            vec![],
         )
         .unwrap();
         assert!(out.win && out.unavailable && out.main == Some(desktop));
@@ -278,6 +316,7 @@ mod tests {
             flex.clone(),
             flex,
             0,
+            vec![],
         )
         .unwrap();
         assert_eq!(out.main, Some(Chord { mods: CTRL, key: 9 }));
@@ -297,8 +336,8 @@ mod tests {
                 key: 115
             }
         );
-        assert_eq!(test_rule(c, vec![c], vec![]).unwrap().main, Some(c));
-        assert_eq!(test_rule(c, vec![], vec![]).unwrap().main, None);
+        assert_eq!(test_rule(c, vec![c], vec![], None).unwrap().main, Some(c));
+        assert_eq!(test_rule(c, vec![], vec![], None).unwrap().main, None);
         let w = Chord { mods: 0, key: LWIN };
         let result = test_rule(
             Chord {
@@ -307,6 +346,7 @@ mod tests {
             },
             vec![w],
             vec![],
+            None,
         )
         .unwrap();
         assert!(result.win && result.main.is_none());

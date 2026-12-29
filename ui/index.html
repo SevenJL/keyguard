@@ -7,12 +7,20 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tools.css">
   <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="profiles.css">
+  <link rel="stylesheet" href="library-extra.css">
+  <link rel="stylesheet" href="tray-extra.css">
   <script defer src="languages.js"></script>
   <script defer src="locale.js"></script>
   <script defer src="app.js"></script>
   <script defer src="tools.js"></script>
   <script defer src="recovery.js"></script>
   <script defer src="features.js"></script>
+  <script defer src="options.js"></script>
+  <script defer src="profiles.js"></script>
+  <script defer src="library-extra.js"></script>
+  <script defer src="tray-extra.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -120,7 +128,19 @@
     </section>
     <section id="rulesPane" hidden>
       <h3 id="ruleTarget"></h3>
-      <p>双击时先短按，松开后 400 毫秒内再按。长按 800 毫秒后松开主键触发一次，需保持修饰键不变。</p>
+      <p id="timingSummary"></p>
+      <details id="timing">
+        <summary id="timingLabel"></summary>
+        <div class="timingRow">
+          <label><span id="doubleLabel"></span><input id="doubleMs" type="number" min="200" max="800" required></label>
+          <label><span id="holdLabel"></span><input id="holdMs" type="number" min="400" max="2000" required></label>
+        </div>
+        <div class="backup"><button id="saveTiming"></button><button id="defaultTiming"></button></div>
+        <p id="exceptionHelp"></p>
+        <div class="exceptionRow"><select id="exception"></select><button id="addException"></button></div>
+        <div id="exceptionList"></div>
+        <p id="timingMessage" role="status"></p>
+      </details>
       <div id="ruleModes"></div>
       <h3>冲突分析</h3>
       <div id="conflicts" role="status"></div>
@@ -179,6 +199,8 @@
     <div id="stale" hidden><p>自启指向其他位置，请修复或移除旧项。</p><div class="backup"><button id="fixRun">修复路径</button><button id="delRun">移除旧项</button></div></div>
     <label class="setting">登录启动后自动等待指定游戏<input type="checkbox" id="autoGames"></label>
     <p>仅在指定游戏模式生效。更改配置后需重新授权，紧急解除后本次启动不再自动开启。</p>
+    <label class="setting"><span id="physicalLabel"></span><input type="checkbox" id="physicalOnly"></label>
+    <p id="physicalHelp"></p>
     <label class="setting">放行一次快捷键<select id="passKey"><option value="0">未开启</option><option value="120">Ctrl + Shift + F9</option><option value="121">Ctrl + Shift + F10</option></select></label>
     <p>仅保护生效时可用，优先于同名规则。再次按下可取消。</p>
     <label class="setting">启动时检查 GitHub 更新<input type="checkbox" id="autoCheck"></label>
@@ -239,11 +261,12 @@
     <p>Win 键规则会禁用左右 Win，其他按键仍可传给游戏。单独拦截 Win 组合时，松开 Win 可能弹出开始菜单。组合默认按修饰键精确匹配。受保护的系统操作、部分提权程序和直接读取设备的游戏可能不受影响。</p>
     <h3>全屏模式如何工作？</h3>
     <p>全屏模式使用全局规则，前台窗口的内容区域覆盖一整块显示器时生效，可能包括视频和浏览器。普通最大化窗口通常不会触发。</p>
-    <p>仅在保护或手动录入期间处理按键。配置和路径保存在本机，不保留输入历史。检查更新会访问 GitHub。</p>
+    <p id="privacyInfo"></p>
   </dialog>
   <dialog id="custom">
     <div class="heading"><h2 id="shortcutTitle">添加快捷键</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
     <p>手动选择，或点击录入后按一次组合键。测试只模拟当前编辑的规则，不向游戏发送按键。</p>
+    <div id="rehearsal"><button id="rehearse"></button><span id="rehearsalHelp"></span></div>
     <button id="record"><svg><use href="#keys"/></svg><span>录入快捷键</span></button>
     <div id="recordNote" role="status"></div>
     <div id="editTarget"></div>

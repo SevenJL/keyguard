@@ -61,11 +61,24 @@ const modes={block:'始终拦截',double:'双击放行',hold:'长按放行'};
 function ruleMode(item,id){
   return item?.double?.includes(id)?'double':item?.hold?.includes(id)?'hold':'block';
 }
-function modeSuffix(item,id){
+function modeSuffix(item,id,settings=config){
   const mode=ruleMode(item,id);
+  if(mode==='hold'&&settings.no_replay)return ' · '+holdDisabled();
   return mode==='block'?'':' · '+tr(modes[mode]);
 }
+function validException(item,id){
+  const c=chord(id);
+  return !invalid(c)&&!item.selected.includes(id)&&!(c.mods&8&&item.selected.includes('0:91'))&&
+    item.flex.some(base=>{
+      const {mods,key}=chord(base);
+      return key===c.key&&mods!==c.mods&&(mods&c.mods)===mods;
+    });
+}
 function pruneModes(item){
+  if(item.whitelist){
+    item.whitelist=item.whitelist.filter(id=>validException(item,id));
+    if(!item.whitelist.length)delete item.whitelist;
+  }
   for(const mode of ['hold','double']){
     if(!item[mode])continue;
     item[mode]=item[mode].filter(id=>item.selected.includes(id));
@@ -106,6 +119,7 @@ function analyze(item){
       const matches=rules.filter(r=>mods===r.mods||visible===r.mods||(r.flex&&(mods&r.mods)===r.mods));
       if(!matches.length)continue;
       const id=mods+':'+key;
+      if(item.whitelist?.includes(id)&&!(key===pass&&mods===6))continue;
       if(found.has(id))busy.push(label(id));
       if(key===pass&&mods===6){
         messages.push(label(id)+' · '+triggerNotice());
@@ -113,7 +127,7 @@ function analyze(item){
       }
       if(matches.length<2)continue;
       const winner=(matches.find(r=>r.mods===mods)??matches.find(r=>r.mods===visible)??matches[0]).id;
-      examples.push(label(id)+' → '+label(winner)+' · '+((mods&8)&&win?blockedNotice():tr(modes[ruleMode(item,winner)])));
+      examples.push(label(id)+' → '+label(winner)+' · '+((mods&8)&&win?blockedNotice():(config.no_replay&&ruleMode(item,winner)==='hold'?holdDisabled():tr(modes[ruleMode(item,winner)]))));
     }
     if(examples.length){
       const hint=local('匹配重叠，实际命中','Overlap, winning rule','重複、適用ルール');
@@ -127,12 +141,18 @@ function analyze(item){
 
 function renderRules(){
   const item=current()??{selected:[],flex:[]};
+  renderInputOptions(item);
   $('ruleTarget').textContent=currentName()+' · '+item.selected.length;
   const rows=$('ruleModes');
   rows.replaceChildren(...item.selected.map(id=>{
     const row=document.createElement('label'),select=document.createElement('select');
     select.append(...Object.entries(modes).map(([value,name])=>new Option(tr(name),value)));
     select.value=ruleMode(item,id);
+    if(config.no_replay){
+      const hold=select.querySelector('[value="hold"]');
+      hold.disabled=true;
+      hold.textContent=holdDisabled();
+    }
     const reason=modeUnavailable(item,id);
     if(reason){
       select.title=reason;
@@ -170,6 +190,7 @@ function renderRules(){
 
 let discoveryId=Date.now()>>>0, discoveryTimer;
 function resetDiscovery(){
+  resetRepairs();
   if(discoveryTimer!==undefined){
     clearInterval(discoveryTimer);
     discoveryTimer=undefined;
@@ -209,6 +230,7 @@ function discoverySummary(report){
 $('findGames').onclick=async()=>{
   resetDiscovery();
   const serial=discoveryId;
+  $('checkPaths').disabled=true;
   $('findGames').disabled=true;
   $('discoveryStatus').textContent=local('正在读取安装清单…','Reading manifests…','インストール情報を確認中…');
   $('cancelDiscovery').hidden=false;
@@ -226,25 +248,28 @@ $('findGames').onclick=async()=>{
     const report=await invoke('discover_games',{request:serial});
     if(serial!==discoveryId)return;
     const games=report.games;
+    lastLibrary=games;
     const taken=new Set(config.games.flatMap(g=>g.paths.map(pathKey)));
+    const registered=new Set(config.games.map(g=>g.source_id).filter(Boolean));
     const choices=[];
     const picked=()=>choices.filter(item=>item.check.checked);
     for(const game of games){
-      if(game.paths.some(p=>taken.has(pathKey(p))))continue;
+      if(registered.has(game.source_id)||game.paths.some(p=>taken.has(pathKey(p))))continue;
       const paths=game.paths.filter(validPath);
       if(!paths.length)continue;
+      if(game.source_id)registered.add(game.source_id);
       const row=document.createElement('div'),label=document.createElement('label');
       const check=document.createElement('input'),select=document.createElement('select');
       check.type='checkbox';
       check.onchange=()=>{$('addFound').disabled=!picked().length;};
-      label.append(check,game.name+' · '+game.platform);
+      label.append(check,game.name+' · '+(game.platform==='Local'?local('本地目录','Local','ローカル'):game.platform));
       select.setAttribute('aria-label',game.name);
       select.append(...paths.map(p=>new Option(basename(p)+' · '+p,p)));
       select.onchange=()=>{select.title=select.value;};
       select.onchange();
       row.append(label,select);
       $('candidates').append(row);
-      choices.push({check,select,name:game.name});
+      choices.push({check,select,name:game.name,source_id:game.source_id});
     }
     const summary=choices.length?local('可添加','Available','追加可能')+' · '+choices.length:
       local('未发现新游戏，可通过添加游戏手动选择 EXE。','No new games. Use Add game to select an EXE.','新しいゲームなし。ゲーム追加から EXE を選択できます。');
@@ -254,8 +279,8 @@ $('findGames').onclick=async()=>{
       if(pending||!picked().length)return;
       const names=new Set(config.games.map(g=>g.name.trim().toLowerCase()));
       const games=config.games.slice(),first=games.length;
-      for(const {name,select} of picked()){
-        games.push({name:uniqueTitle(name,names),disabled:false,paths:[select.value],selected:[...config.selected],flex:[...config.flex]});
+      for(const {name,select,source_id} of picked()){
+        games.push({name:uniqueTitle(name,names),disabled:false,paths:[select.value],selected:[...config.selected],flex:[...config.flex],...(source_id?{source_id}:{})});
       }
       if(await commit({...config,games,automatic:true,fullscreen:false},first)){
         $('kit').close();
@@ -270,6 +295,7 @@ $('findGames').onclick=async()=>{
       discoveryTimer=undefined;
       $('cancelDiscovery').hidden=true;
       $('findGames').disabled=false;
+      $('checkPaths').disabled=false;
     }
   }
 };

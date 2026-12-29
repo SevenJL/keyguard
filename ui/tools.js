@@ -5,6 +5,7 @@ let recording = false, testSerial = 0;
 const recordText = $('record').querySelector('span');
 function captureUI(value) {
   recording = value;
+  syncInputOptions();
   recordText.textContent = value ? (local('取消录入','Cancel recording','取得を中止')) : tr('录入快捷键');
   for (const control of [...$('mods').children,$('key'),$('tryRule'),$('save')]) control.disabled = value;
   if (!value) preview();
@@ -47,19 +48,21 @@ $('testPanel').onclick = () => {
   for (const b of $('mods').children) b.ariaPressed=String(b.value==='1');
   preview();
 };
-$('tryRule').onclick = async () => {
-  const entry=customKey(), serial=++testSerial;
+$('tryRule').onclick = () => testCombination(customKey(),false);
+async function testCombination(entry,live) {
+  const serial=++testSerial;
   try {
-    const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(current()?.flex??[]).map(chord)});
-    if (serial!==testSerial || idOf(customKey())!==idOf(entry)) return;
+    const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(current()?.flex??[]).map(chord),whitelist:(current()?.whitelist??[]).map(chord)});
+    if (serial!==testSerial || !$('custom').open || (!live && idOf(customKey())!==idOf(entry))) return;
     const hit=outcome?.main??(outcome?.key?outcome:null);
     const result=outcome?.trigger?triggerNotice():
       hit?tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ')+(outcome.unavailable?' · '+blockedNotice():modeSuffix(current(),idOf(hit))):
-      tr('预计放行')+' · '+names[entry.key];
-    $('testResult').textContent=[currentName(),outcome?.win?tr('Win 被拦截'):'',result].filter(Boolean).join(' · ');
+      tr('预计放行')+(outcome?.whitelisted?' · '+local('白名单','Exception','例外'):'');
+    const actual=keysOf(idOf(entry)).join(' + ');
+    $('testResult').textContent=[currentName(),!hit||idOf(hit)!==idOf(entry)?actual:'',outcome?.win?tr('Win 被拦截'):'',result].filter(Boolean).join(' · ');
     $('testResult').classList.toggle('hit',Boolean(hit||outcome?.win));
-  } catch { $('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
-};
+  } catch { if(serial===testSerial)$('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
+}
 
 async function setPause(seconds) {
   if (!active || pending) return;
@@ -152,6 +155,7 @@ function clearImport() {
   importSerial++;
   staged=null;
   $('importBox').hidden=true;
+  configureRestoreScope(null);
   $('file').value='';
   $('importDetail').replaceChildren();
 }
@@ -174,27 +178,14 @@ $('import').onclick=()=>{
 function importChanges(next,shared){
   const changes=[];
   const compare=(title,old,item)=>{
-    const rows=[];
-    const describe=(part,id)=>[keysOf(id).join('+'),tr(part.flex.includes(id)?'包含匹配':'精确匹配'),tr(modes[ruleMode(part,id)])].join(' · ');
-    const was=new Set(old.selected),now=new Set(item.selected);
-    for(const id of new Set([...was,...now])){
-      if(!now.has(id))rows.push('− '+describe(old,id));
-      else if(!was.has(id))rows.push('+ '+describe(item,id));
-      else if(ruleMode(old,id)!==ruleMode(item,id)||old.flex.includes(id)!==item.flex.includes(id)){
-        rows.push(describe(old,id)+' → '+describe(item,id));
-      }
-    }
-    if(!shared){
-      if(!!old.disabled!==!!item.disabled)rows.push(item.disabled?'▶ → ⏸':'⏸ → ▶');
-      for(const path of old.paths??[])if(!item.paths.includes(path))rows.push('− '+path);
-      for(const path of item.paths??[])if(!old.paths.includes(path))rows.push('+ '+path);
-    }
+    const rows=profileDiff(old,item,shared);
     if(rows.length)changes.push(title,...rows);
   };
   if(shared)compare(currentName(),current(),current(next));
   else{
     const scope=c=>tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局');
     if(scope(config)!==scope(next))changes.push(scope(config)+' → '+scope(next));
+    if(!!config.no_replay!==!!next.no_replay)changes.push((next.no_replay?'+ ':'− ')+profileFields.noReplay);
     if(config.games_full!==next.games_full)changes.push((next.games_full?'+ ':'− ')+tr('仅全屏'));
     for(const path of config.exclude)if(!next.exclude.includes(path))changes.push('− '+tr('全屏模式排除名单')+' · '+path);
     for(const path of next.exclude)if(!config.exclude.includes(path))changes.push('+ '+tr('全屏模式排除名单')+' · '+path);
@@ -209,8 +200,34 @@ function importChanges(next,shared){
   }
   return changes;
 }
+function renderBackup(c,index,{summary,parts,changes,notes=[],button=tr('确认替换配置')}){
+  $('importSummary').textContent=summary;
+  const detail=$('importDetail');
+  detail.replaceChildren();
+  detail.scrollTop=0;
+  if(changes.length){
+    const diff=document.createElement('div');
+    diff.textContent=[local('变更预览','Changes','変更点'),...changes].join('\n');
+    detail.append(diff,local('替换后的配置','Resulting profiles','置換後の設定')+'\n');
+  }
+  if(notes.length)detail.append(notes.join('\n')+'\n');
+  for(const item of parts){
+    const line=document.createElement('div');
+    const rules=item.selected.map(id=>profileChord(id)+modeSuffix(item,id,c)+(item.flex.includes(id)?' ('+tr('包含匹配')+')':'')).join(', ');
+    line.textContent=[(item.disabled?'⏸ ':'')+item.name+' · '+item.selected.length,...item.paths,...profileMetadata(item),rules].join('\n');
+    detail.append(line);
+  }
+  staged={c,index};
+  $('importBox').hidden=false;
+  $('applyImport').textContent=button;
+  $('applyImport').hidden=false;
+  $('applyImport').scrollIntoView({block:'nearest'});
+}
 async function stageBackup(source,undo=false,salvage=false){
   const serial=++importSerial;
+  staged=null;
+  configureRestoreScope(null);
+  $('importBox').hidden=true;
   reportOption('');
   try {
     const data=await source;
@@ -218,40 +235,30 @@ async function stageBackup(source,undo=false,salvage=false){
     if(shared){
       if(needsRecovery)throw Error('Full backup required');
       const copy=structuredClone(config);
-      Object.assign(current(copy),{selected:data.selected,flex:data.flex??[],double:[],hold:[]});
+      Object.assign(current(copy),{selected:data.selected,flex:data.flex??[],double:[],hold:[],whitelist:[]});
       data.config=copy;
       data.format='keyguard-2';
     }
     const c=validateBackup(data);
     await invoke('validate_config',{config:nativeConfig(c)});
     if (!$('options').open || active || serial!==importSerial) return;
-    staged={c,index:shared?editing:0};
-    $('importSummary').textContent=shared?tr('替换当前规则')+' · '+currentName():
-      (undo?tr('撤销上次修改'):tr('将替换现有配置。'))+ ' · '+
-      tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length;
-    const parts=shared?[{...current(c),name:currentName(),paths:[]}]:[{...c,name:tr('全局'),paths:[]},...c.games];
-    $('importDetail').replaceChildren();
-    $('importDetail').scrollTop=0;
-    if(!needsRecovery){
-      const changes=importChanges(c,shared);
-      if(changes.length){
-        const diff=document.createElement('div');
-        diff.textContent=[local('变更预览','Changes','変更点'),...changes].join('\n');
-        $('importDetail').append(diff,local('替换后的配置','Resulting profiles','置換後の設定'));
+    const showAll=()=>{
+      const summary=shared?tr('替换当前规则')+' · '+currentName():
+        (undo?tr('撤销上次修改'):tr('将替换现有配置。'))+' · '+
+        tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length;
+      const parts=shared?[{...current(c),name:currentName(),paths:[]}]:[{...c,name:tr('全局'),paths:[]},...c.games];
+      const changes=needsRecovery?[]:importChanges(c,shared);
+      const notes=[];
+      if(salvage&&data.skipped.length)notes.push(tr('未恢复的游戏')+' · '+data.skipped.join(', '));
+      if(!shared){
+        if(c.games_full)notes.push(tr('仅全屏'));
+        if(c.no_replay)notes.push(profileFields.noReplay);
+        for(const path of c.exclude)notes.push('− '+path);
       }
-    }
-    if(salvage && data.skipped.length){
-      $('importDetail').append(tr('未恢复的游戏')+' · '+data.skipped.join(', ')+'\n');
-    }
-    if(!shared) $('importDetail').append([c.games_full?tr('仅全屏'):'',...c.exclude.map(v=>'− '+v)].filter(Boolean).join('\n'));
-    for (const item of parts) {
-      const line=document.createElement('div');
-      const ruleNames=item.selected.map(id=>keysOf(id).join('+')+modeSuffix(item,id)+(item.flex.includes(id)?' ('+tr('包含匹配')+')':'')).join(', ');
-      line.textContent=[(item.disabled?'⏸ ':'')+item.name+' · '+item.selected.length,...item.paths,ruleNames].join('\n');
-      $('importDetail').append(line);
-    }
-    $('importBox').hidden=false;
-    $('applyImport').scrollIntoView({block:'nearest'});
+      renderBackup(c,shared?editing:0,{summary,parts,changes,notes});
+    };
+    configureRestoreScope(!shared&&!needsRecovery&&!salvage&&c.games.length?c:null,showAll);
+    showAll();
   } catch {
     if(serial!==importSerial)return;
     clearImport();

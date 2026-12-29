@@ -20,6 +20,7 @@ use winreg::{
 #[derive(Serialize, Debug)]
 pub struct Entry {
     platform: &'static str,
+    source_id: Option<String>,
     name: String,
     paths: Vec<String>,
 }
@@ -27,9 +28,271 @@ pub struct Entry {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Epic {
+    #[serde(default)]
+    app_name: String,
     display_name: String,
     install_location: PathBuf,
     launch_executable: PathBuf,
+}
+
+const PREF_KEY: &str = r"Software\SevenJL\KeyGuard";
+const FOLDERS: &str = "LibraryFolders";
+const ROOT_LIMIT: usize = 8;
+
+#[tauri::command]
+pub fn library_roots() -> Result<Vec<String>, String> {
+    match RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(PREF_KEY)
+        .and_then(|key| key.get_value::<Vec<String>, _>(FOLDERS))
+    {
+        Ok(paths) => Ok(paths
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .take(ROOT_LIMIT)
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err("libraryPrefs".into()),
+    }
+}
+
+fn save_roots(paths: Vec<String>) -> Result<Vec<String>, String> {
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(PREF_KEY)
+        .map_err(|_| "libraryPrefs")?;
+    if paths.is_empty() {
+        key.delete_value(FOLDERS).map_err(|_| "libraryPrefs")?;
+    } else {
+        key.set_value(FOLDERS, &paths).map_err(|_| "libraryPrefs")?;
+    }
+    Ok(paths)
+}
+
+#[tauri::command]
+pub fn remove_library_root(path: String) -> Result<Vec<String>, String> {
+    let mut paths = library_roots()?;
+    if let Some(index) = paths.iter().position(|p| p == &path) {
+        paths.remove(index);
+        return save_roots(paths);
+    }
+    Ok(paths)
+}
+
+// Only a native user selection can add roots. Never accept directory strings
+// supplied by a JSON import, web content or a renderer command.
+fn pick_folder(owner: usize) -> Result<Option<String>, String> {
+    use windows_sys::Win32::{
+        System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED},
+        UI::Shell::{
+            SHBrowseForFolderW, SHGetPathFromIDListEx, BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON,
+            BIF_RETURNONLYFSDIRS, BROWSEINFOW,
+        },
+    };
+    let mut path = vec![0u16; 32768];
+    unsafe {
+        if CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) < 0 {
+            return Err("dialogError".into());
+        }
+        let mut title = [0u16; 260];
+        let info = BROWSEINFOW {
+            hwndOwner: owner as _,
+            pszDisplayName: title.as_mut_ptr(),
+            lpszTitle: windows_sys::w!("KeyGuard"),
+            ulFlags: BIF_NEWDIALOGSTYLE | BIF_RETURNONLYFSDIRS | BIF_NONEWFOLDERBUTTON,
+            ..Default::default()
+        };
+        let item = SHBrowseForFolderW(&info);
+        if item.is_null() {
+            CoUninitialize();
+            return Ok(None);
+        }
+        let ok = SHGetPathFromIDListEx(item, path.as_mut_ptr(), path.len() as u32, 0);
+        CoTaskMemFree(item.cast());
+        CoUninitialize();
+        if ok == 0 {
+            return Err("badFolder".into());
+        }
+    }
+    let len = path.iter().position(|&u| u == 0).ok_or("badFolder")?;
+    let chosen = String::from_utf16(&path[..len]).map_err(|_| "badFolder")?;
+    if !valid_root(Path::new(&chosen)) {
+        return Err("badFolder".into());
+    }
+    Ok(Some(chosen))
+}
+fn valid_root(path: &Path) -> bool {
+    path.parent().is_some() && safe_path(path) && path.is_dir()
+}
+
+#[tauri::command]
+pub async fn add_library_root(window: tauri::Window) -> Result<Vec<String>, String> {
+    let owner = window.hwnd().map_err(|_| "dialogError")?.0 as usize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut paths = library_roots()?;
+        if paths.len() >= ROOT_LIMIT {
+            return Err("folderLimit".into());
+        }
+        if let Some(path) = pick_folder(owner)? {
+            if !paths.iter().any(|p| path_key(p) == path_key(&path)) {
+                paths.push(path);
+                return save_roots(paths);
+            }
+        }
+        Ok(paths)
+    })
+    .await
+    .map_err(|_| "dialogError")?
+}
+
+fn local_exe(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
+        && safe_path(path)
+        && path.is_file()
+}
+
+#[tauri::command]
+pub async fn check_game_paths(paths: Vec<String>) -> Result<Vec<bool>, String> {
+    if paths.len() > 512
+        || paths
+            .iter()
+            .any(|s| s.len() > 131068 || !s.to_ascii_lowercase().ends_with(".exe"))
+    {
+        return Err("invalidPath".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|p| local_exe(Path::new(p))).collect()
+    })
+    .await
+    .map_err(|_| "scanError".into())
+}
+
+fn source(platform: &str, id: &str) -> Option<String> {
+    let value = format!("{platform}:{id}");
+    (!id.is_empty() && value.encode_utf16().count() <= 128 && !value.chars().any(char::is_control))
+        .then_some(value)
+}
+
+fn gog_install(id: &str, name: &str, base: PathBuf, exe: PathBuf) -> Option<Install> {
+    if !valid_root(&base) || name.trim().is_empty() {
+        return None;
+    }
+    let exe = base.join(exe);
+    let parent = path_key(&base.to_string_lossy());
+    let launch = (path_key(&exe.to_string_lossy())
+        .starts_with(&format!("{}\\", parent.trim_end_matches('\\')))
+        && local_exe(&exe))
+    .then_some(exe);
+    Some(Install {
+        platform: "GOG",
+        source_id: source("gog", id),
+        name: name.to_owned(),
+        base,
+        launch,
+    })
+}
+
+fn gog_installs(progress: &Progress, report: &mut Report) -> Vec<Install> {
+    let mut installs = Vec::new();
+    for key in [
+        r"SOFTWARE\WOW6432Node\GOG.com\Games",
+        r"SOFTWARE\GOG.com\Games",
+    ] {
+        let Ok(games) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(key) else {
+            continue;
+        };
+        for (i, id) in games.enum_keys().take(4097).enumerate() {
+            if progress.cancelled() {
+                return installs;
+            }
+            if i == 4096 {
+                report.limited += 1;
+                break;
+            }
+            let Ok(id) = id else {
+                report.unreadable += 1;
+                continue;
+            };
+            progress.checked.fetch_add(1, Ordering::Relaxed);
+            let Ok(game) = games.open_subkey(&id) else {
+                report.unreadable += 1;
+                continue;
+            };
+            let field = |k: &str| game.get_value::<String, _>(k).unwrap_or_default();
+            if let Some(install) = gog_install(
+                &id,
+                &field("gameName"),
+                field("path").into(),
+                field("exe").into(),
+            ) {
+                installs.push(install)
+            } else {
+                report.unreadable += 1
+            }
+        }
+    }
+    installs
+}
+
+fn custom_installs(root: &Path, progress: &Progress, report: &mut Report) -> Vec<Install> {
+    let mut installs = Vec::new();
+    if !valid_root(root) {
+        report.unreadable += 1;
+        return installs;
+    }
+    // Treat each direct subfolder as a possible game. A standalone EXE at
+    // the root is also an entry, but never gives permission to scan its parent.
+    for path in manifests(root, progress, report) {
+        if progress.cancelled() {
+            break;
+        }
+        if installs.len() >= 256 {
+            report.limited += 1;
+            break;
+        }
+        progress.checked.fetch_add(1, Ordering::Relaxed);
+        if !ordinary(&path) {
+            continue;
+        }
+        let (base, launch, name) = if path.is_dir() {
+            (path.clone(), None, path.file_name())
+        } else if local_exe(&path)
+            && !skip_helper(
+                &path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase(),
+            )
+        {
+            (root.to_owned(), Some(path.clone()), path.file_stem())
+        } else {
+            continue;
+        };
+        installs.push(Install {
+            platform: "Local",
+            source_id: None,
+            name: name.unwrap_or_default().to_string_lossy().into_owned(),
+            base,
+            launch,
+        });
+    }
+    installs
+}
+
+fn skip_helper(name: &str) -> bool {
+    [
+        "unins",
+        "setup",
+        "redist",
+        "crashreport",
+        "crashpad",
+        "anticheat",
+        "unitycrash",
+        "battleye",
+        "prereq",
+    ]
+    .iter()
+    .any(|s| name.contains(s))
 }
 
 fn ordinary(p: &Path) -> bool {
@@ -51,10 +314,15 @@ fn safe_path(p: &Path) -> bool {
     }
     let mut base = PathBuf::from(&p.as_os_str().to_string_lossy()[..3]);
     c.all(|part| {
-        matches!(part, Component::Normal(_)) && {
-            base.push(part);
-            ordinary(&base)
+        let Component::Normal(name) = part else {
+            return false;
+        };
+        // PathBuf::push would interpret a drive-like component as a new base.
+        if name.as_encoded_bytes().contains(&b':') {
+            return false;
         }
+        base.push(name);
+        ordinary(&base)
     })
 }
 
@@ -209,20 +477,7 @@ fn executables(
                 continue;
             };
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if [
-                "unins",
-                "setup",
-                "redist",
-                "crashreport",
-                "crashpad",
-                "anticheat",
-                "unitycrash",
-                "battleye",
-                "prereq",
-            ]
-            .iter()
-            .any(|s| name.contains(s))
-            {
+            if skip_helper(&name) {
                 continue;
             }
             let Ok(m) = entry.metadata() else {
@@ -254,6 +509,7 @@ fn executables(
 
 struct Install {
     platform: &'static str,
+    source_id: Option<String>,
     name: String,
     base: PathBuf,
     launch: Option<PathBuf>,
@@ -305,6 +561,7 @@ fn epic_installs(dir: &Path, progress: &Progress, report: &mut Report) -> Vec<In
         .then_some(path);
         installs.push(Install {
             platform: "Epic",
+            source_id: source("epic", &e.app_name),
             name: e.display_name,
             base: e.install_location,
             launch,
@@ -313,7 +570,12 @@ fn epic_installs(dir: &Path, progress: &Progress, report: &mut Report) -> Vec<In
     installs
 }
 
-fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Report {
+fn scan(
+    roots: Vec<PathBuf>,
+    epic: Option<PathBuf>,
+    progress: &Progress,
+    include_local: bool,
+) -> Report {
     let mut report = Report::default();
     let mut installs = Vec::new();
     let mut folders = BTreeSet::new();
@@ -360,7 +622,10 @@ fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Repo
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_lowercase();
-            if !filename.starts_with("appmanifest_") || !filename.ends_with(".acf") {
+            if filename.len() <= 16
+                || !filename.starts_with("appmanifest_")
+                || !filename.ends_with(".acf")
+            {
                 continue;
             }
             progress.checked.fetch_add(1, Ordering::Relaxed);
@@ -388,6 +653,7 @@ fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Repo
             }
             installs.push(Install {
                 platform: "Steam",
+                source_id: source("steam", &filename[12..filename.len() - 4]),
                 name: name.to_owned(),
                 base,
                 launch: None,
@@ -398,6 +664,20 @@ fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Repo
         installs.extend(epic_installs(&dir, progress, &mut report));
     }
 
+    if include_local {
+        installs.extend(gog_installs(progress, &mut report));
+        match library_roots() {
+            Ok(roots) => {
+                for root in roots {
+                    if progress.cancelled() {
+                        return report;
+                    }
+                    installs.extend(custom_installs(Path::new(&root), progress, &mut report));
+                }
+            }
+            Err(_) => report.unreadable += 1,
+        }
+    }
     // Claim explicit launchers before any fallback search, independently of
     // manifest order. Only the first manifest for a given launcher owns it.
     let mut seen = BTreeSet::new();
@@ -413,9 +693,10 @@ fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Repo
             break;
         }
         let mut paths: Vec<_> = install.launch.into_iter().collect();
-        if budget == 0 {
+        let standalone = install.platform == "Local" && !paths.is_empty();
+        if budget == 0 && !standalone {
             report.limited += 1
-        } else if searched.insert(path_key(&install.base.to_string_lossy())) {
+        } else if !standalone && searched.insert(path_key(&install.base.to_string_lossy())) {
             let extra = executables(&install.base, &mut budget, progress, &mut report);
             paths.extend(
                 extra
@@ -430,6 +711,7 @@ fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Repo
         if !paths.is_empty() {
             report.games.push(Entry {
                 platform: install.platform,
+                source_id: install.source_id,
                 name: install
                     .name
                     .chars()
@@ -483,6 +765,7 @@ pub async fn discover_games(request: u32) -> Result<Report, String> {
             env::var_os("ProgramData")
                 .map(|d| PathBuf::from(d).join(r"Epic\EpicGamesLauncher\Data\Manifests")),
             &progress,
+            true,
         )
     })
     .await
@@ -492,6 +775,45 @@ pub async fn discover_games(request: u32) -> Result<Report, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_roots_and_gog_are_bounded_and_read_only() {
+        let root = env::temp_dir().join(format!("kg-local-{}", std::process::id()));
+        let child = root.join("Example");
+        fs::create_dir_all(&child).unwrap();
+        let file = child.join("client.exe");
+        fs::write(&file, []).unwrap();
+        fs::write(root.join("solo.exe"), []).unwrap();
+        fs::write(root.join("setup.exe"), []).unwrap();
+        let result = custom_installs(&root, &Progress::default(), &mut Report::default());
+        assert_eq!(result.len(), 2);
+        assert!(result
+            .iter()
+            .any(|e| e.launch.as_ref() == Some(&root.join("solo.exe"))));
+        assert!(result.iter().any(|e| e.base == child && e.launch.is_none()));
+        for exe in [file.clone(), PathBuf::from("client.exe")] {
+            let gog = gog_install("777", "My Game", child.clone(), exe).unwrap();
+            assert_eq!(gog.source_id.as_deref(), Some("gog:777"));
+            assert_eq!(gog.launch, Some(file.clone()));
+        }
+        assert!(
+            gog_install("777", "Test", child.clone(), root.join("solo.exe"))
+                .unwrap()
+                .launch
+                .is_none()
+        );
+        assert!(!valid_root(Path::new(r"C:\")));
+        assert!(!valid_root(Path::new(r"\\host\share\game")));
+        assert!(!local_exe(Path::new(r"\\host\share\game.exe")));
+        assert!(!local_exe(Path::new(r"C:\D:\game.exe")));
+        assert!(!local_exe(&root.join("setup.txt")));
+        assert!(source("epic", &"a".repeat(128)).is_none());
+        assert!(source("steam", "123\n").is_none());
+        assert!(local_exe(&file));
+        assert!(!local_exe(&child.join("missing.exe")));
+        assert!(!local_exe(&root.join(r"..\another\example.exe")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn epic_launchers_precede_all_directory_candidates() {
         let root = env::temp_dir().join(format!("kg-shared-{}", std::process::id()));
@@ -504,7 +826,7 @@ mod tests {
                 let item = serde_json::json!({"DisplayName":name,"InstallLocation":game,"LaunchExecutable":exe});
                 fs::write(root.join(format!("{i}.item")), item.to_string()).unwrap();
             }
-            let report = scan(vec![], Some(root.clone()), &Progress::default());
+            let report = scan(vec![], Some(root.clone()), &Progress::default(), false);
             assert_eq!(report.games.len(), 2);
             for entry in report.games {
                 assert_eq!(entry.paths.len(), 1);
@@ -569,12 +891,14 @@ mod tests {
             vec![base.clone(), base.clone()],
             Some(base.clone()),
             &Progress::default(),
+            false,
         );
         assert_eq!(report.invalid, 1);
         let found = report.games;
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].platform, "Epic");
         assert_eq!(found[1].paths.len(), 2);
+        assert_eq!(found[1].source_id.as_deref(), Some("steam:1"));
         assert!(found[1].paths[0].ends_with("demo-shipping.exe"));
         assert!(!relative(Path::new(r"..\escape")));
         assert!(!safe_path(Path::new(r"\\server\games")));

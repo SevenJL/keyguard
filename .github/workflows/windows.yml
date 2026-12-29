@@ -46,7 +46,7 @@ jobs:
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          foreach ($test in 'ui','tools','studio','recovery','features') {
+          foreach ($test in 'ui','tools','studio','recovery','features','options','library-extra','profiles','tray-extra') {
             node "tests/$test.cjs"
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
@@ -80,13 +80,13 @@ jobs:
           retention-days: 7
 
   signing-readiness:
-    # The maintainer signs and publishes v0.5.1 locally. Keep Windows checks
+    # The maintainer signs and publishes v0.6.0 locally. Keep Windows checks
     # and manual preflight available. Other tags still require SignPath.
     if: >-
       github.repository == 'SevenJL/keyguard' &&
       ((github.event_name == 'workflow_dispatch' && inputs.check_signpath) ||
        (github.event_name == 'push' && github.ref_type == 'tag' &&
-        github.ref_name != 'v0.5.1' && !github.event.deleted))
+        github.ref_name != 'v0.6.0' && !github.event.deleted))
     runs-on: windows-latest
     environment: signpath
     permissions: {}

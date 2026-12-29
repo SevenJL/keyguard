@@ -51,7 +51,64 @@ pub fn candidates() -> impl Iterator<Item = Chord> {
 }
 
 // Four 16-bit sets per key: exact matches, inclusive matches, double taps and holds.
-pub type Rules = [u64; 256];
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    pub masks: [u64; 256],
+    exceptions: [u16; 256],
+    pub double_ms: u32,
+    pub hold_ms: u32,
+}
+pub const EMPTY: Rules = Rules {
+    masks: [0; 256],
+    exceptions: [0; 256],
+    double_ms: 400,
+    hold_ms: 800,
+};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct RuleOptions {
+    #[serde(default)]
+    pub whitelist: Vec<Chord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub double_ms: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_ms: Option<u16>,
+}
+
+impl RuleOptions {
+    pub fn configure(&self, mut rules: Rules, no_replay: bool) -> Result<Rules, String> {
+        rules.double_ms = self.double_ms.map(u32::from).unwrap_or(EMPTY.double_ms);
+        rules.hold_ms = self.hold_ms.map(u32::from).unwrap_or(EMPTY.hold_ms);
+        if !(200..=800).contains(&rules.double_ms) || !(400..=2000).contains(&rules.hold_ms) {
+            return Err("invalidRule".into());
+        }
+        for &c in &self.whitelist {
+            let i = c.key as usize;
+            if !c.allowed()
+                || c.key == LWIN
+                || rules.exempts(c)
+                || (c.mods & WIN != 0 && rules.masks[LWIN as usize] != 0)
+                || !matches!(matching(rules.masks[i],c.mods,c.mods),Some(m) if m!=c.mods)
+            {
+                return Err("invalidRule".into());
+            }
+            rules.exceptions[i] |= 1 << c.mods;
+        }
+        // Preserve the saved hold choices but never arm a replay in this mode.
+        if no_replay {
+            for bits in &mut rules.masks {
+                *bits &= (1u64 << 48) - 1;
+            }
+        }
+        Ok(rules)
+    }
+}
+
+impl Rules {
+    pub fn exempts(&self, c: Chord) -> bool {
+        self.exceptions[c.key as usize] & (1 << c.mods) != 0
+    }
+}
 
 pub fn build(chords: &[Chord], flex: &[Chord]) -> Result<Rules, String> {
     let mut rules = compile(chords)?;
@@ -59,7 +116,7 @@ pub fn build(chords: &[Chord], flex: &[Chord]) -> Result<Rules, String> {
         if !c.allowed() || !chords.contains(c) || c.key == LWIN {
             return Err("invalidRule".into());
         }
-        rules[c.key as usize] |= 1 << (16 + c.mods);
+        rules.masks[c.key as usize] |= 1 << (16 + c.mods);
     }
     Ok(rules)
 }
@@ -73,7 +130,7 @@ pub fn profile(
     let mut rules = build(chords, flex)?;
     for (list, shift) in [(double, 32), (hold, 48)] {
         for c in list {
-            let bits = &mut rules[c.key as usize];
+            let bits = &mut rules.masks[c.key as usize];
             if !chords.contains(c) || *bits & ((1u64 << 32 | 1u64 << 48) << c.mods) != 0 {
                 return Err("invalidRule".into());
             }
@@ -103,13 +160,13 @@ pub fn compile(chords: &[Chord]) -> Result<Rules, String> {
     if chords.is_empty() {
         return Err("emptyRules".into());
     }
-    let mut rules = [0; 256];
+    let mut rules = EMPTY;
     let mut seen = std::collections::BTreeSet::new();
     for chord in chords {
         if !chord.allowed() || !seen.insert(*chord) {
             return Err("invalidRule".into());
         }
-        rules[chord.key as usize] |= 1 << chord.mods;
+        rules.masks[chord.key as usize] |= 1 << chord.mods;
     }
     Ok(rules)
 }
@@ -203,7 +260,7 @@ impl Keyboard {
         }
         let win = matches!(key, LWIN | RWIN);
         self.hit = if win {
-            (rules[LWIN as usize] != 0).then_some(Chord { mods: 0, key: LWIN })
+            (rules.masks[LWIN as usize] != 0).then_some(Chord { mods: 0, key: LWIN })
         } else {
             // Match explicit Win chords first, then what the foreground app sees.
             // A Win key already held when protection started may have passed through.
@@ -215,7 +272,10 @@ impl Keyboard {
             } else {
                 mods & !WIN
             };
-            matching(rules[i], mods, visible).map(|mods| Chord { mods, key })
+            if !self.hidden_win() && rules.exempts(Chord { mods, key }) {
+                return Action::Pass;
+            }
+            matching(rules.masks[i], mods, visible).map(|mods| Chord { mods, key })
         };
         if self.hit.is_some() {
             self.suppressed[i] = true;
@@ -257,7 +317,7 @@ mod tests {
         let mut kb = keyboard();
         for k in [LWIN, RWIN] {
             assert_eq!(kb.event(&r, k, false), Action::Block);
-            assert_eq!(kb.event(&[0; 256], k, true), Action::Repeat);
+            assert_eq!(kb.event(&EMPTY, k, true), Action::Repeat);
         }
     }
 
@@ -307,11 +367,31 @@ mod tests {
     fn recovery_remains_available() {
         let mut kb = keyboard();
         for k in [162, 163, 161] {
-            kb.event(&[0; 256], k, false);
+            kb.event(&EMPTY, k, false);
         }
-        kb.event(&[0; 256], 162, true);
-        assert_eq!(kb.event(&[0xffff; 256], ESC, false), Action::Pass);
-        assert_eq!(kb.event(&[0xffff; 256], F11, false), Action::Stop);
+        kb.event(&EMPTY, 162, true);
+        assert_eq!(
+            kb.event(
+                &Rules {
+                    masks: [0xffff; 256],
+                    ..EMPTY
+                },
+                ESC,
+                false
+            ),
+            Action::Pass
+        );
+        assert_eq!(
+            kb.event(
+                &Rules {
+                    masks: [0xffff; 256],
+                    ..EMPTY
+                },
+                F11,
+                false
+            ),
+            Action::Stop
+        );
         for (mods, key) in [
             (6, ESC),
             (6, F11),
@@ -362,7 +442,7 @@ mod tests {
     #[test]
     fn trigger_press_repeats_and_release_stay_paired() {
         let mut kb = keyboard();
-        let r = [0; 256];
+        let r = EMPTY;
         assert!(!kb.take_trigger(120));
         kb.event(&r, 162, false);
         kb.event(&r, 160, false);
@@ -372,6 +452,77 @@ mod tests {
         assert_eq!(kb.event(&r, 120, true), Action::Repeat);
         assert_eq!(kb.event(&r, 122, false), Action::Stop);
     }
+    #[test]
+    fn exceptions_only_pass_the_exact_extra_modifiers() {
+        let base = Chord { mods: ALT, key: 9 };
+        let allowed = Chord {
+            mods: ALT | SHIFT,
+            key: 9,
+        };
+        let options = RuleOptions {
+            whitelist: vec![allowed],
+            ..Default::default()
+        };
+        let rules = options
+            .configure(build(&[base], &[base]).unwrap(), false)
+            .unwrap();
+        let mut kb = keyboard();
+        kb.event(&rules, 164, false);
+        kb.event(&rules, 160, false);
+        assert_eq!(kb.event(&rules, 9, false), Action::Pass);
+        assert_eq!(kb.hit, None);
+        kb.event(&rules, 162, false);
+        assert_eq!(kb.event(&rules, 9, false), Action::Pass);
+        assert_eq!(kb.event(&rules, 9, true), Action::Pass);
+        assert_eq!(kb.event(&rules, 9, false), Action::Block);
+        assert_eq!(kb.hit, Some(base));
+        kb.event(&rules, 162, true);
+        assert_eq!(kb.event(&rules, 9, true), Action::Repeat);
+        kb.event(&rules, 160, true);
+        assert_eq!(kb.event(&rules, 9, false), Action::Block);
+    }
+
+    #[test]
+    fn invalid_exceptions_fail_closed() {
+        let base = Chord { mods: ALT, key: 9 };
+        let extra = Chord {
+            mods: ALT | SHIFT,
+            key: 9,
+        };
+        let win = Chord { mods: 0, key: LWIN };
+        let rules = build(&[base, win], &[base]).unwrap();
+        for whitelist in [
+            vec![base],
+            vec![extra, extra],
+            vec![Chord {
+                mods: ALT | WIN,
+                key: 9,
+            }],
+            vec![Chord {
+                mods: CTRL | SHIFT,
+                key: F11,
+            }],
+            vec![Chord { mods: CTRL, key: 9 }],
+        ] {
+            assert!(RuleOptions {
+                whitelist,
+                ..Default::default()
+            }
+            .configure(rules, false)
+            .is_err());
+        }
+        let options = RuleOptions {
+            whitelist: vec![extra],
+            ..Default::default()
+        };
+        assert!(options
+            .configure(build(&[base], &[]).unwrap(), false)
+            .is_err());
+        assert!(options
+            .configure(build(&[base, extra], &[base]).unwrap(), false)
+            .is_err());
+    }
+
     #[test]
     fn scan_omits_reserved_keys() {
         let all: Vec<_> = candidates().collect();

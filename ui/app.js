@@ -58,14 +58,30 @@ function wire(c, convert) {
   const pack = item => {
     const selected=convert(item.selected), flex=convert(item.flex??[]);
     const result={selected,flex};
-    for(const mode of ['double','hold']){
+    for(const mode of ['double','hold','whitelist']){
+      if(item[mode]===null)throw Error('Invalid backup');
       const rules=convert(item[mode]??[]);
       if(rules.length) result[mode]=rules;
     }
+    for(const [field,min,max] of [['double_ms',200,800],['hold_ms',400,2000]]){
+      const n=item[field];
+      if(n===undefined)continue;
+      if(!Number.isInteger(n)||n<min||n>max)throw Error('Invalid backup');
+      result[field]=n;
+    }
+    if(result.whitelist?.some(id=>typeof id==='string'&&!validException(result,id)))throw Error('Invalid backup');
     return result;
   };
+  if(c.no_replay!==undefined&&typeof c.no_replay!=='boolean')throw Error('Invalid backup');
   return {automatic:c.automatic,fullscreen:c.fullscreen===true,games_full:c.games_full===true,
-    exclude:c.exclude??[],...pack(c),games:c.games.map(g=>({name:g.name,paths:g.paths,disabled:g.disabled===true,...pack(g)}))};
+    exclude:c.exclude??[],...pack(c),...(c.no_replay?{no_replay:true}:{}),games:c.games.map(g=>{
+      const item={name:g.name,paths:g.paths,disabled:g.disabled===true,...pack(g)};
+      if(g.source_id!==undefined){
+        if(typeof g.source_id!=='string'||!g.source_id.trim()||Array.from(g.source_id).length>128||/[\x00-\x1f\x7f-\x9f]/.test(g.source_id))throw Error('Invalid backup');
+        item.source_id=g.source_id;
+      }
+      return item;
+    })};
 }
 const nativeConfig=c=>wire(c,ids=>ids.map(chord));
 function current(c=config,index=editing){return c.automatic?c.games[index]:c;}
@@ -177,6 +193,8 @@ function renderStatus() {
     ? scanData.checked.toLocaleString('en-US')+local(' 项已检测',' checked',' 件確認')+' · '+found.size+local(' 项占用',' in use',' 件使用中')
       +(scanData.unknown?' · '+scanData.unknown+local(' 项无法判断',' unclear',' 件不明'):'')
     : tr('尚未完成扫描');
+  renderTrayExtras();
+  syncInputOptions();
 }
 
 function renderHint() {
@@ -263,6 +281,7 @@ function renderList() {
         e.preventDefault();
         const c=structuredClone(config),item=current(c);
         item.flex=isFlex?item.flex.filter(v=>v!==id):[...item.flex,id];
+        pruneModes(item);
         await commit(c,editing);
       };
       tag.replaceChildren(flex);
@@ -299,6 +318,7 @@ function sync(state) {
   once=active?state.once||0:0;
   paused = active ? state.paused || 0 : 0;
   matched = active ? state.game : null;
+  syncTrayExtras(state);
 }
 async function commit(next, index, toggle=false) {
   if (pending || !ready || (needsRecovery && !(active && toggle))) return false;
@@ -548,6 +568,7 @@ $('saveGame').onclick = () => {
   }
   const index = draftIndex < 0 ? games.length : draftIndex;
   games[index] = {...games[index],name,disabled:!$('enabledGame').checked,flex:[...(games[index]?.flex??config.flex)],paths:[...draftPaths],selected:[...(games[index]?.selected ?? config.selected)]};
+  if(games[index].source_id&&!config.games[index].paths.some(p=>draftPaths.some(q=>pathKey(p)===pathKey(q))))delete games[index].source_id;
   saveGames(games,index);
 };
 

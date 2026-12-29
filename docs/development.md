@@ -23,8 +23,12 @@ cargo run --locked
 | [src/games.rs](../src/games.rs) | 枚举运行中的应用、打开 EXE 选择器、校验绑定路径并识别前台窗口。 |
 | [src/native.rs](../src/native.rs) | 调用 Win32 接口探测注册状态，在专用消息线程安装和卸载钩子。 |
 | [src/capture.rs](../src/capture.rs) | 前台单次录入和基于规则的按键模拟。 |
+| [src/gestures.rs](../src/gestures.rs)、[ui/options.js](../ui/options.js) | 放行计时、白名单、仅物理输入和前台演练。 |
+| [src/tray_extra.rs](../src/tray_extra.rs)、[ui/tray-extra.js](../ui/tray-extra.js) | 本轮单款游戏暂停、托盘子菜单与游戏切换提示。 |
+| [src/library.rs](../src/library.rs)、[ui/library-extra.js](../ui/library-extra.js) | 游戏库发现、目录选择和失效路径修复。 |
+| [ui/features.js](../ui/features.js)、[ui/profiles.js](../ui/profiles.js) | 规则冲突、备份历史、配置差异和选择性恢复。 |
 | [src/settings.rs](../src/settings.rs) | 登录启动、语言、配置导出和固定发布页入口。 |
-| [ui/tools.js](../ui/tools.js)、[ui/locale.js](../ui/locale.js)、[ui/tools.css](../ui/tools.css) | 录入、统计、暂停、配置导入、版本检查、双语和外观。 |
+| [ui/tools.js](../ui/tools.js)、[ui/locale.js](../ui/locale.js)、[ui/tools.css](../ui/tools.css) | 录入、统计、暂停、配置导入、版本检查、多语言和外观。 |
 | [ui/studio.js](../ui/studio.js)、[ui/studio.css](../ui/studio.css)、[ui/languages.js](../ui/languages.js) | 模板、诊断、排除名单、知识库、扫描历史、放行和本地化。 |
 | [ui/app.js](../ui/app.js) | 预设、搜索过滤、选择持久化、状态同步。 |
 | [ui/recovery.js](../ui/recovery.js) | 旧配置读取、异常隔离、配置保存与失败回滚。 |
@@ -35,7 +39,7 @@ cargo run --locked
 
 **扫描**。`scan` 在短生命周期线程中依次调用 [RegisterHotKey](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey)。每项成功后立即注销。错误码 1409 表示热键已经注册，其他注册错误计入无法判断。注销失败会中止扫描。扫描不会模拟按键。候选集排除了 F12、单独的 Win 和保留的恢复组合。
 
-**保护**。`protect` 校验选择并生成按虚拟键码索引的位表。`mods` 使用 Alt = 1、Ctrl = 2、Shift = 4、Win = 8。每个键对应 16 种修饰键组合。低 16 位存储规则，高 16 位标记支持包含匹配的规则。先处理紧急解除和恢复组合，再检查精确命中、可见修饰键及子集匹配。例如 Alt + Tab 使用 `key = 9`、`mods = 1`。Win 单键规则对左右 Win 都生效。
+**保护**。`protect` 校验选择并生成按虚拟键码索引的位表。`mods` 使用 Alt = 1、Ctrl = 2、Shift = 4、Win = 8。每个键对应 16 种修饰键组合。每个虚拟键使用四组 16 位掩码表示精确、包含、双击和长按。另有 16 位精确白名单，只接收包含规则的额外修饰键组合。先处理紧急解除、保留组合及放行热键，再检查白名单、精确命中、可见修饰键及子集匹配。例如 Alt + Tab 使用 `key = 9`、`mods = 1`。Win 单键规则对左右 Win 都生效。
 
 `Worker` 在专用线程安装 [WH_KEYBOARD_LL 钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc)。回调尝试读取当前规则，对已经拦截的按键同时处理长按和松开事件。长按重复不重复计数。更新规则期间若暂时获取不到读锁，会用空规则处理该次事件，避免等待界面线程。
 
@@ -43,9 +47,11 @@ cargo run --locked
 
 **录入**。用户主动发起时才建立单独的短期钩子。每次事件检查窗口是否仍在前台，结束、超时或失去焦点后卸载。按键测试使用独立的 `Keyboard` 实例模拟一组按下事件。
 
-**游戏库**。 `src/library.rs` 在阻塞任务池读取本地清单，不在键盘回调或前台轮询中遍历目录。单份清单不超过 1 MiB，游戏目录向下最多四层，每款最多检查 5,000 项，单次候选搜索最多检查 150,000 项。原生任务按请求编号上报检查数量，关闭工具或启动新任务会取消旧任务，磁盘遍历串行执行。先为 Epic 显式入口保留路径，通用搜索优先访问常见可执行文件目录。安装路径必须属于本机磁盘，跳过重解析点。结果只作为候选项，最终绑定仍走完整配置校验。
+**演练**。保护关闭时，前台 WebView2 在 30 秒内将支持的快捷键传给同一个规则模拟器。演练不申请键盘钩子，不取消原始事件。失焦或关闭时，递增请求序号，防止过期结果重新显示。
 
-**按规则放行**。每个虚拟键对应四组 16 位掩码，依次表示精确匹配、包含匹配、双击和长按。`src/gestures.rs` 使用键盘事件时间差及前台窗口和配置变更标记判断短按与长按。双击放行物理第二次按下。长按在松开时再次核对前台和修饰键，通过 [SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) 发送一对主键事件。仅跳过带本次回放标记的注入事件，注入事件不参与手势。此功能没有开放通用模拟输入命令。
+**游戏库**。 `src/library.rs` 在阻塞任务池读取 Steam、Epic 清单、GOG 注册信息及用户手选的本地目录，不在键盘回调或前台轮询中遍历目录。单份清单不超过 1 MiB，游戏目录向下最多四层，每款最多检查 5,000 项，单次候选搜索最多检查 150,000 项。原生任务按请求编号上报检查数量，关闭工具或启动新任务会取消旧任务，磁盘遍历串行执行。先为 Epic 显式入口保留路径，通用搜索优先访问常见可执行文件目录。安装路径必须属于本机磁盘，跳过重解析点。结果只作为候选项，最终绑定仍走完整配置校验。
+
+**按规则放行**。全局和各游戏配置支持可选的 double_ms、hold_ms 和 whitelist。启用 no_replay 后，编译时清除长按标志，原配置中的长按规则保持不变。`src/gestures.rs` 使用键盘事件时间差及前台窗口和配置变更标记判断短按与长按。双击放行物理第二次按下。长按在松开时再次核对前台和修饰键，通过 [SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) 发送一对主键事件。仅跳过带本次回放标记的注入事件，注入事件不参与手势。此功能没有开放通用模拟输入命令。
 
 **放行与自检**。放行条件和单调时钟截止时间使用同一个原子值，匹配后只消费一次。主键按下放行时同步清理对应的抑制标记，确保松开也能到达目标。F8 自检只在用户点击后短时观察本窗口的非注入按下事件。自检不能持续证明钩子有效。
 
@@ -68,7 +74,7 @@ cargo test --release --locked
 cargo build --release --locked
 ```
 
-[Windows CI](../.github/workflows/windows.yml) 还会检查前端与测试脚本的语法，并使用锁定的 Playwright Core 和无头 Edge 运行三套界面测试。可执行文件位于 `target\release\keyguard.exe`。
+[Windows CI](../.github/workflows/windows.yml) 还会检查前端与测试脚本的语法，并使用锁定的 Playwright Core 和无头 Edge 运行九套界面测试。可执行文件位于 `target\release\keyguard.exe`。
 
 原生测试会短暂注册 Ctrl + Alt + Shift + F24 并验证释放，还会安装和卸载一次空规则钩子。请在空闲的 Windows 桌面运行。若该组合已被其他软件占用，可先使用 `cargo test --release --locked keys::tests` 验证纯规则逻辑，并在报告中注明跳过了原生测试。
 
@@ -101,28 +107,34 @@ node tests/tools.cjs
 node tests/studio.cjs
 node tests/recovery.cjs
 node tests/features.cjs
+node tests/options.cjs
+node tests/library-extra.cjs
+node tests/profiles.cjs
+node tests/tray-extra.cjs
 ```
 
 [工具回归测试](../tests/tools.cjs) 还覆盖扫描差异、全屏、暂停、统计、配置校验、主题和语言。[新增功能测试](../tests/studio.cjs) 覆盖延迟提交、模板与回滚、路径拒绝、自动保护授权、按游戏统计、诊断、精确搜索、放行和四语言布局。测试使用模拟的 GitHub 响应与原生接口，不更改实际登录项。
 
 [恢复测试](../tests/recovery.cjs) 通过隔离的 Edge 会话模拟无效路径、损坏的 JSON、存储空间不足、原生更新失败和登录项读写异常。检查撤销快照、自动等待授权及最近一份异常原文是否按预期保留。
 
-[游戏库与备份界面测试](../tests/features.cjs) 验证游戏库去重与批量添加、放行设置隔离、冲突提示、自动备份上限、预览恢复和多语言布局。原生单元测试用临时目录构建 Steam 和 Epic 样例，用合成时间验证手势边界，不向游戏发送按键。
+[游戏库与备份界面测试](../tests/features.cjs) 验证游戏库去重与批量添加、放行设置隔离、冲突提示、自动备份上限、预览恢复和多语言布局。另外四套回归分别覆盖前台演练与时长边界、路径修复、配置对比与单游戏恢复、托盘暂停与提示偏好。原生单元测试用临时目录构建 Steam、Epic 和 GOG 样例，用合成时间验证手势边界，不向游戏发送按键。
 
 ## 推送标签发布正式版
 
-先完成 [SignPath 配置预检和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.5.2` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+v0.6.0 由维护者自签名并手动发布，工作流保留构建与测试。以下步骤适用于后续的 SignPath 发布。
+
+先完成 [SignPath 配置预检和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.6.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
 
 ```powershell
 git switch main
 git pull --ff-only
 git log -1 --oneline
-git tag -a v0.5.2 -m "KeyGuard v0.5.2"
-git push origin refs/tags/v0.5.2
+git tag -a v0.6.1 -m "KeyGuard v0.6.1"
+git push origin refs/tags/v0.6.1
 ```
 
 - 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
-- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.5.2`（Python 3.10+），再按上文构建。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.6.1`（Python 3.10+），再按上文构建。
 - Windows 检查和测试通过后，流程核对 EXE 元数据并向 SignPath 提交签名。维护者审批通过后，工作流在 Windows 验证签名和时间戳，对已签名 EXE 生成 SHA-256，从 CHANGELOG.md 提取同版本章节作为发布说明。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
 - 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
 

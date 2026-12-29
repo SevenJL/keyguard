@@ -1,0 +1,18 @@
+#customRoots{margin:10px 0 14px}
+#customRoots summary{cursor:pointer;color:var(--green);font-size:13px}
+#folderList,#repairList{max-height:30vh;overflow:auto;scrollbar-width:thin}
+#folderList>div,#repairList>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding:8px 1px;font-size:12px;overflow-wrap:anywhere}
+#folderList span,#repairList span{user-select:text;line-height:1.5}
+#repairList label,#repairList span{grid-column:1/-1}
+#repairList label{display:flex;align-items:center;gap:8px;line-height:1.5}
+#repairList span{color:var(--green)}
+#repairList input{accent-color:#108362;width:17px;height:17px;flex:none}
+#repairList select{min-width:0;margin:0;font-size:12px;text-overflow:ellipsis}
+#repairList button{grid-column:2}
+#repairStatus:empty{display:none}
+#applyRepairs,#addRoot,#discover>button{margin-top:5px}
+#applyRepairs:enabled{background:#108362;color:white}
+@media(max-width:480px){
+  #repairList select,#repairList button{grid-column:1/-1}
+  #repairList button{justify-self:start}
+}

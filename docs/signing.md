@@ -4,7 +4,7 @@
 
 ## 首次启用
 
-v0.4.1、v0.5.0 和 v0.5.1 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。其他正式标签仍按以下流程执行，签名失败不会自动改用自签名。
+v0.4.1、v0.5.0、v0.5.1 和 v0.6.0 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。其他正式标签仍按以下流程执行，签名失败不会自动改用自签名。
 
 1. 在 [SignPath Foundation](https://signpath.org/apply) 申请开源项目支持。每位维护者均须在 GitHub 和 SignPath 启用多因素认证。项目获批后，按 [GitHub 集成说明](https://docs.signpath.io/trusted-build-systems/github) 在组织中添加 GitHub.com 可信构建系统，绑定 `SevenJL/keyguard`。如需审计日志验证，仅对该仓库授权官方 GitHub App。
 2. 在 SignPath 项目中创建或核对生产签名策略。使用 Foundation 提供的生产证书，每次签名需由 [SevenJL](https://github.com/SevenJL) 人工批准。限制构建来源为本项目的 GitHub 托管运行器和受信任发布标签。CI 凭据只分配提交权限。
@@ -23,7 +23,7 @@ v0.4.1、v0.5.0 和 v0.5.1 均为手动发布，使用维护者的临时自签�
 
 ## 配置预检
 
-在包含 v0.5.1 工作流的受信任引用上打开 Actions → Windows CI → Run workflow，勾选 **Check SignPath configuration only**。仅运行预检，不编译、不向 SignPath 发送请求、不创建 Release。所选引用仍需符合 `signpath` 环境的部署限制。如果环境只允许标签，请使用已包含这份工作流的允许标签，无需放宽环境权限。
+在包含 v0.6.0 工作流的受信任引用上打开 Actions → Windows CI → Run workflow，勾选 **Check SignPath configuration only**。仅运行预检，不编译、不向 SignPath 发送请求、不创建 Release。所选引用仍需符合 `signpath` 环境的部署限制。如果环境只允许标签，请使用已包含这份工作流的允许标签，无需放宽环境权限。
 
 预检只确认四个变量已填写、令牌存在。输出缺失的名称，不显示值，不能验证凭据权限、基金会审批结果或证书有效性。除上述手动发布的版本外，推送正式标签时也会执行此项检查，构建和预检都通过后才会进入签名任务。
 

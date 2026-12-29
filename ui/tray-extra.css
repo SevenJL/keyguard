@@ -1,0 +1,3 @@
+#sessionGame span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sessionGame button,#gameTips{flex:none}
+#sessionGame[hidden]{display:none}

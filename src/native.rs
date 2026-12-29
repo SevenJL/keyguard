@@ -286,7 +286,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     window: GetForegroundWindow() as usize,
                     generation: GENERATION.load(Ordering::Relaxed),
                 };
-                let rules = active.map_or(&[0; 256], |b| &b.rules);
+                let rules = active.map_or(&keys::EMPTY, |b| &b.rules);
                 match s.keyboard.event(rules, key, up) {
                     Action::Block => {
                         if let Some(hit) = s.keyboard.hit {

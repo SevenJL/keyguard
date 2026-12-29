@@ -7,6 +7,7 @@ mod keys;
 mod library;
 mod native;
 mod settings;
+mod tray_extra;
 
 use games::{Binding, Config, Focus, Targets};
 use native::Worker;
@@ -14,7 +15,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::sync::{atomic::Ordering, Arc, Mutex};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, Submenu},
     tray::{TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, State,
 };
@@ -35,6 +36,7 @@ struct Guard {
     targets: Targets,
     exclusions: Arc<BTreeSet<String>>,
     matched: Option<(Focus, String)>,
+    suspended: BTreeSet<String>,
 }
 
 #[derive(Serialize)]
@@ -43,6 +45,8 @@ struct Status {
     count: u64,
     replay_failures: u64,
     game: Option<String>,
+    suspended: Vec<String>,
+    suspended_game: Option<String>,
     config: Option<Config>,
     paused: u64,
     once: u64,
@@ -67,8 +71,14 @@ impl Guard {
             game: self
                 .matched
                 .as_ref()
-                .filter(|_| self.active())
+                .filter(|(_, name)| self.active() && !self.suspended.contains(name))
                 .map(|(_, name)| name.clone()),
+            suspended: if self.active() {
+                self.suspended.iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            suspended_game: self.suspended_game().map(String::from),
             config: (restore && self.active()).then(|| self.config.clone()),
             paused: self.paused(),
             once: self.once(),
@@ -89,14 +99,16 @@ impl Guard {
             if self.matched.is_some() {
                 self.worker.as_ref().unwrap().controls.arm(false, None);
             }
-            let binding = hit.map(|(f, name, rules)| Binding {
-                bucket: self
-                    .config
-                    .automatic
-                    .then(|| self.worker.as_ref().unwrap().controls.group(name)),
-                focus: Some(f),
-                rules: *rules,
-            });
+            let binding = hit
+                .filter(|(_, name, _)| !self.suspended.contains(*name))
+                .map(|(f, name, rules)| Binding {
+                    bucket: self
+                        .config
+                        .automatic
+                        .then(|| self.worker.as_ref().unwrap().controls.group(name)),
+                    focus: Some(f),
+                    rules: *rules,
+                });
             *self
                 .worker
                 .as_ref()
@@ -141,6 +153,12 @@ impl Guard {
                 self.paused()
             );
         }
+        if let Some(name) = self.suspended_game() {
+            return format!(
+                "{} · {name}",
+                loc(["本轮暂停", "Paused for session", "本輪暫停", "今回のみ停止"])
+            );
+        }
         if self.config.fullscreen {
             return if self.matched.is_some() {
                 loc([
@@ -179,10 +197,11 @@ impl Guard {
         )
     }
 
-    fn stop(&self) -> Result<(), String> {
+    fn stop(&mut self) -> Result<(), String> {
         if let Some(worker) = &self.worker {
             worker.stop()?;
         }
+        self.suspended.clear();
         Ok(())
     }
 }
@@ -206,13 +225,7 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
         (config.targets()?, None)
     } else if config.fullscreen {
         (
-            Targets::from([(
-                String::new(),
-                (
-                    "fullscreen".into(),
-                    keys::profile(&config.selected, &config.flex, &config.double, &config.hold)?,
-                ),
-            )]),
+            Targets::from([(String::new(), ("fullscreen".into(), config.rules()?))]),
             None,
         )
     } else {
@@ -221,21 +234,26 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
             Some(Binding {
                 focus: None,
                 bucket: None,
-                rules: keys::profile(&config.selected, &config.flex, &config.double, &config.hold)?,
+                rules: config.rules()?,
             }),
         )
     };
     let mut guard = state.lock().unwrap();
     if let Some(w) = guard.worker.as_ref().filter(|w| w.active()) {
+        // Invalidate held gestures while the previous rules cannot arm another
+        // replay, including when switching to physical input only.
+        let mut active = w.controls.binding.write().unwrap();
         w.controls.arm(false, None);
-        *w.controls.binding.write().unwrap() = binding;
+        *active = binding;
     } else if start {
         guard.worker = Some(Worker::start(binding)?);
+        guard.suspended.clear();
     } else {
         return Ok(guard.status(false));
     }
     guard.generation = guard.generation.wrapping_add(1);
     guard.matched = None;
+    guard.retain_suspended(&config);
     guard.config = config;
     guard.exclusions = Arc::new(exclusions);
     guard.targets = targets;
@@ -246,7 +264,7 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
 #[tauri::command]
 fn stop(state: State<'_, Shared>) -> Result<Status, String> {
     capture::cancel_capture();
-    let guard = state.lock().unwrap();
+    let mut guard = state.lock().unwrap();
     guard.stop()?;
     wake();
     Ok(guard.status(false))
@@ -378,12 +396,18 @@ fn tray_image(app: &AppHandle, kind: u8) -> tauri::image::Image<'static> {
 }
 
 // Runs independently of WebView timer throttling when KeyGuard is minimized.
-fn watch(app: AppHandle, label: MenuItem<tauri::Wry>, items: [MenuItem<tauri::Wry>; 5]) {
+fn watch(
+    app: AppHandle,
+    label: MenuItem<tauri::Wry>,
+    items: [MenuItem<tauri::Wry>; 5],
+    games_menu: Submenu<tauri::Wry>,
+) {
     let state = app.state::<Shared>();
     let _ = WATCH.set(std::thread::current());
     let mut observer = games::Observer::default();
     let mut previous = String::new();
     let mut old_kind = 255;
+    let mut extras = tray_extra::Updates::default();
     loop {
         let (scope, generation) = {
             let g = state.lock().unwrap();
@@ -403,7 +427,7 @@ fn watch(app: AppHandle, label: MenuItem<tauri::Wry>, items: [MenuItem<tauri::Wr
             observer = games::Observer::default();
             None
         };
-        let (message, active, paused, once, kind) = {
+        let (message, active, paused, once, kind, update) = {
             let mut g = state.lock().unwrap();
             if generation != g.generation {
                 continue;
@@ -413,7 +437,7 @@ fn watch(app: AppHandle, label: MenuItem<tauri::Wry>, items: [MenuItem<tauri::Wr
             }
             let kind = if !g.active() {
                 0
-            } else if g.paused() > 0 || g.once() > 0 {
+            } else if g.paused() > 0 || g.once() > 0 || g.suspended_game().is_some() {
                 3
             } else if monitoring && g.matched.is_none() {
                 2
@@ -426,8 +450,10 @@ fn watch(app: AppHandle, label: MenuItem<tauri::Wry>, items: [MenuItem<tauri::Wr
                 g.paused() > 0,
                 g.once() > 0,
                 kind,
+                extras.changes(&g),
             )
         };
+        update.apply(&app, &games_menu);
         if kind != old_kind {
             if let Some(tray) = app.tray_by_id("guard") {
                 let _ = tray.set_icon(Some(tray_image(&app, kind)));
@@ -543,6 +569,8 @@ fn main() {
             games::diagnose,
             games::cancel_diagnosis,
             native::pass_key,
+            tray_extra::game_tips,
+            tray_extra::suspend_game,
             settings::tray_start,
             statistics,
             capture::test_rule,
@@ -557,6 +585,10 @@ fn main() {
             protect,
             stop,
             scan,
+            library::library_roots,
+            library::add_library_root,
+            library::remove_library_root,
+            library::check_game_paths,
             library::discover_games,
             library::discovery_progress,
             library::cancel_discovery,
@@ -571,7 +603,11 @@ fn main() {
             let suspend = MenuItem::with_id(app, "pause", "暂停 30 秒", false, None::<&str>)?;
             let pass =
                 MenuItem::with_id(app, "pass", "放行下一条规则（10 秒）", false, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&label, &open, &suspend, &pass, &disable, &quit])?;
+            let games_menu = Submenu::new(app, "本轮暂停游戏", false)?;
+            let menu = Menu::with_items(
+                app,
+                &[&label, &open, &suspend, &games_menu, &pass, &disable, &quit],
+            )?;
             TrayIconBuilder::with_id("guard")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("KeyGuard · 快捷键防误触")
@@ -610,6 +646,7 @@ fn main() {
                         }
                     }
                     "quit" => app.exit(0),
+                    id if id.starts_with("game:") => tray_extra::tray_action(app, id),
                     _ => {}
                 })
                 .build(app)?;
@@ -637,7 +674,14 @@ fn main() {
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("keyguard-focus".into())
-                .spawn(move || watch(handle, label, [open, suspend, disable, quit, pass]))?;
+                .spawn(move || {
+                    watch(
+                        handle,
+                        label,
+                        [open, suspend, disable, quit, pass],
+                        games_menu,
+                    )
+                })?;
             Ok(())
         })
         .on_window_event(|window, e| {

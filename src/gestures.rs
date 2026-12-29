@@ -11,9 +11,9 @@ pub struct Press {
 pub enum Pending {
     #[default]
     None,
-    First(Press, u32),
+    First(Press, u32, u32),
     Released(Press, u32),
-    Hold(Press, u32),
+    Hold(Press, u32, u32),
 }
 
 impl Pending {
@@ -35,25 +35,26 @@ impl Pending {
         if p.window == 0 || (hit.key == LWIN && p.mods != 0) {
             return false;
         }
-        let flags = rules[hit.key as usize] >> hit.mods;
+        let flags = rules.masks[hit.key as usize] >> hit.mods;
         if flags & (1 << 32) != 0 {
-            if matches!(previous,Self::Released(q,t) if p==q && time.wrapping_sub(t)<=400) {
+            if matches!(previous,Self::Released(q,t) if p==q && time.wrapping_sub(t)<=rules.double_ms)
+            {
                 return true;
             }
-            *self = Self::First(p, time);
+            *self = Self::First(p, time, rules.double_ms);
         } else if flags & (1 << 48) != 0 {
-            *self = Self::Hold(p, time);
+            *self = Self::Hold(p, time, rules.hold_ms);
         }
         false
     }
     pub fn release(&mut self, p: Press, time: u32) -> bool {
         match *self {
-            Self::First(q, t) if p == q && time.wrapping_sub(t) <= 400 => {
+            Self::First(q, t, limit) if p == q && time.wrapping_sub(t) <= limit => {
                 *self = Self::Released(p, time)
             }
-            Self::Hold(q, t) if p == q => {
+            Self::Hold(q, t, limit) if p == q => {
                 *self = Self::None;
-                return time.wrapping_sub(t) >= 800;
+                return time.wrapping_sub(t) >= limit;
             }
             _ => *self = Self::None,
         }
@@ -72,6 +73,44 @@ mod tests {
         key: 9,
         mods: ALT,
     };
+    #[test]
+    fn configurable_thresholds_and_physical_only() {
+        let tap = profile(&[TAB], &[], &[TAB], &[]).unwrap();
+        let hold = profile(&[TAB], &[], &[], &[TAB]).unwrap();
+        for (double, delay) in [(200, 400), (800, 2000)] {
+            let options = RuleOptions {
+                double_ms: Some(double),
+                hold_ms: Some(delay),
+                ..Default::default()
+            };
+            for physical in [false, true] {
+                let mut g = Pending::None;
+                let t = options.configure(tap, physical).unwrap();
+                let d = u32::from(double);
+                assert!(!g.start(&t, TAB, P, 0));
+                assert!(!g.release(P, d));
+                assert!(g.start(&t, TAB, P, 2 * d));
+                assert!(!g.start(&t, TAB, P, 0));
+                assert!(!g.release(P, 1));
+                assert!(!g.start(&t, TAB, P, d + 2));
+                let h = options.configure(hold, physical).unwrap();
+                assert!(!g.start(&h, TAB, P, 0));
+                assert!(!g.release(P, u32::from(delay) - 1));
+                assert!(!g.start(&h, TAB, P, 0));
+                assert_eq!(g.release(P, u32::from(delay)), !physical);
+            }
+        }
+        for (double, hold) in [(199, 800), (801, 800), (400, 399), (400, 2001)] {
+            assert!(RuleOptions {
+                double_ms: Some(double),
+                hold_ms: Some(hold),
+                ..Default::default()
+            }
+            .configure(tap, false)
+            .is_err());
+        }
+    }
+
     #[test]
     fn invalid_or_ambiguous_modes() {
         assert!(profile(&[TAB], &[], &[TAB], &[TAB]).is_err());
