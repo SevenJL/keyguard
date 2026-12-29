@@ -135,6 +135,8 @@ cargo build --release --locked
 
 Windows CI 会检查 [WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 版本。若 GitHub 托管运行器缺少运行时，工作流先验证微软引导安装程序的签名，再静默安装。此步骤只用于测试环境，KeyGuard 本身不会安装运行时。
 
+[WebView2 在管理员权限下会忽略测试所需的调试参数](https://github.com/tauri-apps/wry/issues/1782)。托管运行器会核对 gsudo 便携包的 SHA-256，再以普通用户权限运行 EXE 测试。测试使用与构建输出哈希一致的副本，工具不会打包进应用。
+
 签名后的文件可通过 `-Executable` 指定。基金会签名的发布制品需额外指定 `-RequireFoundationSignature`，并传入 `-Version` 和不带 v 前缀的标签版本号。工作流会在没有签名凭据的单独任务中执行这项检查，成功后才进入发布环节。
 
 ## 推送标签发布正式版

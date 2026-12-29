@@ -61,7 +61,7 @@ jobs:
       - name: Check metadata and signing safeguards
         run: .\tests\signing.ps1
       - name: Exercise the packaged WebView2 application
-        run: .\tests\executable.ps1
+        run: .\.github\scripts\test-webview2.ps1
       - name: Stage the tested executable
         id: package
         if: github.event_name != 'pull_request'
@@ -193,14 +193,14 @@ jobs:
           merge-multiple: true
           path: dist
       - name: Check WebView2 Runtime
-        run: .\source\.github\scripts\ensure-webview2.ps1
+        run: .\.github\scripts\ensure-webview2.ps1
       - name: Verify and test the signed executable in an isolated profile
         env:
           VERSION: ${{ needs.windows.outputs.version }}
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          .\tests\executable.ps1 -Executable dist/KeyGuard-windows-x64.exe -Version $env:VERSION -RequireFoundationSignature
+          .\.github\scripts\test-webview2.ps1 -Executable dist/KeyGuard-windows-x64.exe -Version $env:VERSION -RequireFoundationSignature
 
   release:
     needs: [sign, signed-smoke]
