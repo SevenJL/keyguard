@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod capture;
+mod exit_pause;
 mod games;
 mod gestures;
 mod keys;
@@ -38,6 +39,7 @@ struct Guard {
     exclusions: Arc<BTreeSet<String>>,
     matched: Option<(Focus, String)>,
     suspended: BTreeSet<String>,
+    until_exit: std::collections::BTreeMap<String, Arc<exit_pause::Session>>,
 }
 
 #[derive(Serialize)]
@@ -47,6 +49,7 @@ struct Status {
     replay_failures: u64,
     game: Option<String>,
     suspended: Vec<String>,
+    until_exit: Vec<String>,
     suspended_game: Option<String>,
     config: Option<Config>,
     paused: u64,
@@ -80,6 +83,11 @@ impl Guard {
                 Vec::new()
             },
             suspended_game: self.suspended_game().map(String::from),
+            until_exit: if self.active() {
+                self.until_exit.keys().cloned().collect()
+            } else {
+                Vec::new()
+            },
             config: (restore && self.active()).then(|| self.config.clone()),
             paused: self.paused(),
             once: self.once(),
@@ -157,7 +165,16 @@ impl Guard {
         if let Some(name) = self.suspended_game() {
             return format!(
                 "{} · {name}",
-                loc(["本轮暂停", "Paused for session", "本輪暫停", "今回のみ停止"])
+                if self.until_exit.contains_key(name) {
+                    loc([
+                        "暂停至游戏退出",
+                        "Paused until game exit",
+                        "暫停至遊戲退出",
+                        "ゲーム終了まで停止",
+                    ])
+                } else {
+                    loc(["本轮暂停", "Paused for session", "本輪暫停", "今回のみ停止"])
+                }
             );
         }
         if self.config.fullscreen {
@@ -203,6 +220,7 @@ impl Guard {
             worker.stop()?;
         }
         self.suspended.clear();
+        self.until_exit.clear();
         Ok(())
     }
 }
@@ -249,6 +267,7 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
     } else if start {
         guard.worker = Some(Worker::start(binding)?);
         guard.suspended.clear();
+        guard.until_exit.clear();
         guard.menu_generation = guard.menu_generation.wrapping_add(1);
     } else {
         return Ok(guard.status(false));
@@ -410,7 +429,12 @@ fn watch(
     let mut previous = String::new();
     let mut old_kind = 255;
     let mut extras = tray_extra::Updates::default();
+    let mut check_exits = std::time::Instant::now();
     loop {
+        if std::time::Instant::now() >= check_exits {
+            exit_pause::poll(&state);
+            check_exits = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        }
         let (scope, generation) = {
             let g = state.lock().unwrap();
             let scope = (g.active() && (g.config.automatic || g.config.fullscreen)).then(|| {
@@ -436,6 +460,12 @@ fn watch(
             }
             if monitoring {
                 g.refresh(foreground);
+            }
+            // The emergency shortcut stops the worker without a stop() command.
+            // Release process handles before parking the watcher.
+            if !g.active() {
+                g.until_exit.clear();
+                g.suspended.clear();
             }
             let kind = if !g.active() {
                 0
@@ -573,9 +603,12 @@ fn main() {
             native::pass_key,
             tray_extra::game_tips,
             tray_extra::suspend_game,
+            exit_pause::pause_until_exit,
             settings::tray_start,
             statistics,
             capture::test_rule,
+            capture::explain_rule,
+            settings::signature_status,
             capture::capture,
             capture::cancel_capture,
             settings::language,
@@ -589,6 +622,7 @@ fn main() {
             scan,
             library::library_roots,
             library::add_library_root,
+            library::pick_migration_folder,
             library::remove_library_root,
             library::check_game_paths,
             library::discover_games,

@@ -1,7 +1,9 @@
 'use strict';
 
 let lastLibrary=null;
+let resetMigration=()=>{};
 function resetRepairs(){
+  resetMigration();
   $('checkPaths').disabled=false;
   $('repairList').inert=false;
   $('repairList').replaceChildren();

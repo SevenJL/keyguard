@@ -2,7 +2,7 @@
 
 [KeyGuard](README.md) · [Code signing policy](CODE_SIGNING.md) · [Security contact](SECURITY.md)
 
-This policy describes KeyGuard v0.6.0. [中文说明](#中文说明)
+This policy describes KeyGuard v0.7.0. [中文说明](#中文说明)
 
 ## What KeyGuard processes
 
@@ -21,6 +21,12 @@ A library scan reads Steam paths and GOG installation entries in the Windows reg
 Game mode checks foreground windows and executable paths. Fullscreen mode checks window geometry and can consult paths for exclusions. The app picker lists visible applications. User-initiated diagnostics inspect the next external foreground window for up to 15 seconds. KeyGuard does not keep an activity log or upload these results.
 
 The tray and the Scope panel can pause individual games for the current protection session. These pauses stay in memory and clear when protection stops. Optional game tips are off by default. When enabled, KeyGuard retains the last matched profile and pause state in memory to detect changes. The brief on-screen tip includes the profile name and status and may be visible in screen recordings or screen shares. You can turn it off under **Tools → Scope**.
+
+Gesture calibration measures button or Space presses on the focused test pad. It retains up to five durations in memory and clears them on leaving. Only confirmed timing settings persist. Library migration checks paths and platform identifiers locally. It updates selected bindings after confirmation and does not move files.
+
+**Pause until game exit** checks process names, executable paths, Windows session and process times locally. It holds read-only process handles while monitoring matching instances. The pause and handles are temporary.
+
+**Redacted reports** are generated on request. KeyGuard checks configured paths and queries Windows for the local signature status of its own EXE using cached information. The JSON preview contains version, settings summaries, counts, check results and error categories. It excludes user names, paths, game names, source IDs, specific shortcuts and raw error messages. Saving writes the preview to your chosen location. KeyGuard does not upload the report.
 
 ## Local storage and backups
 
@@ -47,7 +53,7 @@ To uninstall, disable startup, remove any custom scan folders in KeyGuard, exit 
 
 ## 中文说明
 
-本说明适用于 KeyGuard v0.6.0。
+本说明适用于 KeyGuard v0.7.0。
 
 ### 键盘输入
 
@@ -64,6 +70,12 @@ KeyGuard 在本机探测快捷键占用并立即释放成功注册的组合。�
 游戏识别、全屏排除及窗口诊断会在本机处理窗口信息和程序路径。诊断在用户点击后等待下一个外部前台窗口，最多 15 秒。程序不保存前台活动日志。托盘或「工具 → 范围」中的单游戏暂停只保存在内存中，解除保护时清除。
 
 切换游戏提示默认关闭。开启后，程序在内存中保留上一次匹配的游戏名及暂停状态，用于判断何时更新提示。屏幕提示包含配置名和保护状态，可能出现在录屏或共享画面中，可在「工具 → 范围」关闭。
+
+手势校准仅测量测试按钮上的点击、按住或聚焦后按空格的时间。最多五次样本只保留在内存中，离开即清除。确认保存后才记录时长设置。批量迁移在本机核对路径和平台来源，确认后只改所选绑定，不移动游戏文件。
+
+「暂停至游戏退出」在本机检查进程名、可执行文件路径、登录会话和进程时间。跟踪期间暂存匹配进程的只读句柄，不记录活动历史。
+
+「预览报告」在本机检查配置、游戏路径和当前 EXE 的离线签名状态。报告只含版本、设置摘要、计数、检查结果和错误分类，不含用户名、路径、游戏名、平台 ID、具体按键或原始错误信息。只有主动保存时才会把预览内容写入所选文件，不会自动上传。
 
 ### 本地存储与备份
 

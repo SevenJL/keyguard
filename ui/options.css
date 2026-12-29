@@ -14,3 +14,12 @@
 #exceptionList{max-height:22vh;overflow:auto;scrollbar-width:thin}
 #exceptionList .exceptionRow{border-top:1px solid var(--line);padding:5px 0;margin:0}
 #testResult{overflow-wrap:anywhere}
+#calibration{border-block:1px solid var(--line);margin:10px 0;padding:9px 0}
+#calibration summary{color:var(--green);font-weight:600}
+#calibration p{font-size:12px;line-height:1.5}
+#calibrationPad{height:52px;width:100%;touch-action:none;background:#1083620f;color:var(--green);font-weight:600;border:1px dashed var(--green);margin:8px 0}
+#calibrationPad.measuring{transform:none;color:white;background:#108362}
+#calibrationResult{white-space:pre-line;line-height:1.6;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#calibrationResult:not(:empty){margin-bottom:8px}
+#calibration .backup{flex-wrap:wrap}
+#useCalibration:enabled{background:#108362;color:white;border-color:#108362}

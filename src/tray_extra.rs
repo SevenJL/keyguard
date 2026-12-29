@@ -49,12 +49,16 @@ impl Guard {
         }
         if !next.automatic || self.suspended.is_empty() {
             self.suspended.clear();
+            self.until_exit.clear();
             return;
         }
         if single_edit {
             if let Some((old, new)) = renamed {
                 if self.suspended.remove(old) {
                     self.suspended.insert(new.clone());
+                }
+                if let Some(session) = self.until_exit.remove(old) {
+                    self.until_exit.insert(new.clone(), session);
                 }
             }
             return;
@@ -63,9 +67,11 @@ impl Guard {
         // but never pass a deleted profile's pause to its neighbour.
         let names: BTreeSet<_> = next.games.iter().map(|g| g.name.as_str()).collect();
         self.suspended.retain(|name| names.contains(name.as_str()));
+        self.until_exit
+            .retain(|name, _| names.contains(name.as_str()));
     }
 
-    fn suspend(&mut self, name: &str, paused: bool) -> Result<(), String> {
+    pub(crate) fn suspend(&mut self, name: &str, paused: bool) -> Result<(), String> {
         if !self.active()
             || !self.config.automatic
             || !self
@@ -81,9 +87,23 @@ impl Guard {
         }
         if paused {
             self.suspended.insert(name.to_owned());
+            self.pause_changed(name, true);
         } else {
-            self.suspended.remove(name);
+            self.resume_game(name);
         }
+        Ok(())
+    }
+
+    // An automatic expiry also applies during a temporary edit that disabled
+    // this profile or removed all of its rules.
+    pub(crate) fn resume_game(&mut self, name: &str) {
+        self.until_exit.remove(name);
+        if self.suspended.remove(name) {
+            self.pause_changed(name, false);
+        }
+    }
+
+    fn pause_changed(&mut self, name: &str, paused: bool) {
         self.generation = self.generation.wrapping_add(1);
         if self.matched.as_ref().is_some_and(|(_, game)| name == game) {
             // Clear the old binding synchronously. Only the watcher may reactivate
@@ -97,7 +117,6 @@ impl Guard {
             }
         }
         crate::wake();
-        Ok(())
     }
 }
 
@@ -181,7 +200,14 @@ impl Updates {
                     if !rebuild && paused == self.paused.contains(&game.name) {
                         continue;
                     }
-                    let verb = if paused {
+                    let verb = if g.until_exit.contains_key(&game.name) {
+                        loc([
+                            "恢复（暂停至退出）",
+                            "Resume (paused until exit)",
+                            "恢復（暫停至退出）",
+                            "再開（終了まで停止中）",
+                        ])
+                    } else if paused {
                         loc(["恢复", "Resume", "恢復", "再開"])
                     } else {
                         loc(["暂停", "Pause", "暫停", "停止"])

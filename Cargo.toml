@@ -1,6 +1,6 @@
 [package]
 name = "keyguard"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2021"
 description = "KeyGuard 游戏快捷键防误触"
 license = "MIT"
@@ -18,6 +18,8 @@ winreg = "0.56"
 serde_json = "1"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_System_RemoteDesktop",
+  "Win32_Security_WinTrust", "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_UI_HiDpi",
   "Win32_UI_Controls_Dialogs", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_Accessibility"

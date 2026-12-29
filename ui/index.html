@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="profiles.css">
   <link rel="stylesheet" href="library-extra.css">
   <link rel="stylesheet" href="tray-extra.css">
+  <link rel="stylesheet" href="diagnostics.css">
   <script defer src="languages.js"></script>
   <script defer src="locale.js"></script>
   <script defer src="app.js"></script>
@@ -18,9 +19,12 @@
   <script defer src="recovery.js"></script>
   <script defer src="features.js"></script>
   <script defer src="options.js"></script>
+  <script defer src="calibrate.js"></script>
   <script defer src="profiles.js"></script>
   <script defer src="library-extra.js"></script>
+  <script defer src="migrate.js"></script>
   <script defer src="tray-extra.js"></script>
+  <script defer src="diagnostics.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -158,13 +162,34 @@
       <button id="inspect">检测下一个窗口</button>
       <p id="why" role="status"></p>
       <button id="attach" hidden>绑定到当前配置</button>
+      <section id="diagnosticRule" hidden>
+        <h3 id="diagnosticHeading"></h3>
+        <p id="diagnosticHint"></p>
+        <div id="diagnosticKeys">
+          <div id="diagnosticMods" role="group"></div>
+          <select id="diagnosticKey"></select>
+        </div>
+        <div id="diagnosticResult" role="status"></div>
+      </section>
       <h3>实键自检</h3>
       <p>开启保护后点击自检，再在此窗口按 F8。仅验证本次键盘钩子响应。</p>
       <div class="backup"><button id="verify">开始自检</button><button id="restart">重新启用保护</button></div>
       <p id="verified" role="status"></p>
       <p id="holdErrors" hidden role="status"></p>
+      <div class="reportIntro">
+        <h3 id="supportHeading"></h3>
+        <button id="previewDiagnostic"></button>
+      </div>
+      <p id="privacyHint"></p>
     </section>
     <p id="kitMsg" role="status"></p>
+  </dialog>
+  <dialog id="supportPreview" aria-labelledby="supportTitle">
+    <div class="heading"><h2 id="supportTitle"></h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p id="supportSummary" role="status"></p>
+    <pre id="supportData" tabindex="0"></pre>
+    <p id="supportNote"></p>
+    <div class="buttons"><button id="cancelReport"></button><button id="saveDiagnostic"></button></div>
   </dialog>
   <dialog id="passBox">
     <div class="heading"><h2>放行一次</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>

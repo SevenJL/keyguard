@@ -4,7 +4,7 @@
 
 ## 首次启用
 
-v0.4.1、v0.5.0、v0.5.1、v0.6.0 和 v0.6.2 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。自 v0.6.2 起，本地签名例外通过单个仓库变量指定。其他正式标签默认走 SignPath，签名失败不会自动改用自签名。
+v0.4.1、v0.5.0、v0.5.1、v0.6.0、v0.6.2 和 v0.7.0 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。自 v0.6.2 起，本地签名例外通过单个仓库变量指定。其他正式标签默认走 SignPath，签名失败不会自动改用自签名。
 
 1. 在 [SignPath Foundation](https://signpath.org/apply) 申请开源项目支持。每位维护者均须在 GitHub 和 SignPath 启用多因素认证。项目获批后，按 [GitHub 集成说明](https://docs.signpath.io/trusted-build-systems/github) 在组织中添加 GitHub.com 可信构建系统，绑定 `SevenJL/keyguard`。如需审计日志验证，仅对该仓库授权官方 GitHub App。
 2. 在 SignPath 项目中创建或核对生产签名策略。使用 Foundation 提供的生产证书，每次签名需由 [SevenJL](https://github.com/SevenJL) 人工批准。限制构建来源为本项目的 GitHub 托管运行器和受信任发布标签。CI 凭据只分配提交权限。
@@ -31,12 +31,12 @@ v0.4.1、v0.5.0、v0.5.1、v0.6.0 和 v0.6.2 均为手动发布，使用维护�
 
 若要使用维护者的本地自签名证书，在推送前完成以下设置。
 
-1. 在 GitHub 仓库的 Actions Variables 中将 `KEYGUARD_LOCAL_SIGNING_TAG` 设为一个完整标签，例如 `v0.6.2`。不要使用通配符。这个设置不会自动创建标签，也不会签名。
+1. 在 GitHub 仓库的 Actions Variables 中将 `KEYGUARD_LOCAL_SIGNING_TAG` 设为一个完整标签，例如 `v0.7.0`。不要使用通配符。这个设置不会自动创建标签，也不会签名。
 2. 将 `local-signing` 环境的可部署引用限制为受信任的正式标签。如需人工审批，在此环境中指定审核者。它不需要任何签名凭据。工作流会记录所选标签和提交，跳过 SignPath 及自动发布。
 3. 等待 Windows 测试和本地签名确认任务通过。核对标签的实际提交，用本机密钥签署同一提交的已测试 EXE。核对签名证书指纹、时间戳、版本及代码内容，再运行下列命令检查已签名的应用。
 
 ```powershell
-.\tests\executable.ps1 -Executable .\dist\KeyGuard-windows-x64.exe -Version 0.6.2
+.\tests\executable.ps1 -Executable .\dist\KeyGuard-windows-x64.exe -Version 0.7.0
 Get-FileHash .\dist\KeyGuard-windows-x64.exe -Algorithm SHA256
 ```
 

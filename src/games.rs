@@ -675,12 +675,24 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive Windows desktop with a visible foreground window"]
     fn live_foreground_is_resolvable() {
-        let (focus, path) = foreground().expect("No accessible foreground application");
-        assert!(Path::new(&path).is_absolute());
-        assert!(path.ends_with(".exe"));
-        assert_eq!(Some(focus), Focus::current());
-        let apps = tauri::async_runtime::block_on(running_apps());
-        assert!(apps.iter().any(|p| path_key(p) == path));
+        // The two calls sample the desktop independently. Retry only a focus
+        // transition, never a missing entry for a stable visible window.
+        for _ in 0..30 {
+            if let Some((focus, path)) = foreground() {
+                let visible = || unsafe { IsWindowVisible(focus.window as HWND) != 0 };
+                if visible() {
+                    let apps = tauri::async_runtime::block_on(running_apps());
+                    if Focus::current() == Some(focus) && visible() {
+                        assert!(Path::new(&path).is_absolute());
+                        assert!(path.ends_with(".exe"));
+                        assert!(apps.iter().any(|p| path_key(p) == path));
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("No stable, accessible foreground application");
     }
 
     #[test]

@@ -206,16 +206,15 @@ function canResumeInspected(game){
   return active&&config.automatic&&game&&!game.disabled&&game.selected.length>0&&suspendedGames.has(game.name);
 }
 function showDiagnosis({path,full}){
-  const game=path&&config.games.find(g=>g.paths.some(p=>pathKey(p)===pathKey(path)));
-  const excluded=path&&config.exclude.some(p=>pathKey(p)===pathKey(path));
-  const reason=!path?tr('无法读取程序路径'):config.automatic?
-    !game?tr('未绑定，请核对游戏主程序'):game.disabled?tr('配置未启用'):!game.selected.length?tr('没有选择规则'):
-    config.games_full&&!full?tr('需要全屏'):tr('匹配配置')+' · '+game.name:
-    config.fullscreen?excluded?tr('已排除'):full?tr('匹配全屏'):tr('需要全屏'):tr('全局');
+  const scope=diagnosticScope(path,full);
+  const {game,reason}=scope;
   const suspended=canResumeInspected(game);
-  const session=suspended?local('本轮暂停','Paused this session','今回のみ一時停止')+' · '+game.name:'';
-  $('why').textContent=[path,full?tr('全屏'):tr('窗口模式'),reason,active?(paused?tr('已暂停'):''):tr('未开启'),session].filter(Boolean).join('\n');
+  const session=suspended?pauseDescription(game.name)+' · '+game.name:'';
+  const profile=config.automatic&&game&&scope.code!=='matched'?game.name:'';
+  $('why').textContent=[path||tr('无法读取程序路径'),full?tr('全屏'):tr('窗口模式'),profile,reason,
+    active?(paused?tr('已暂停'):''):tr('未开启'),session].filter(Boolean).join('\n');
   $('attach').hidden=!path||!!game||!config.automatic||!current();
+  showRulePrediction(scope);
   resumeInspected.hidden=!suspended;
 }
 resumeInspected.onclick=async()=>{
@@ -235,11 +234,13 @@ resumeInspected.onclick=async()=>{
 $('kit').onclose=()=>{
   if($('inspect').disabled)invoke('cancel_diagnosis').catch(()=>{});
   inspection++;detected=null;
+  resetRulePrediction();
   $('why').textContent='';$('attach').hidden=resumeInspected.hidden=true;
   $('inspect').disabled=false;
 };
 $('inspect').onclick=async()=>{
   const run=++inspection;
+  resetRulePrediction();
   detected=null;
   $('inspect').disabled=true;
   $('attach').hidden=resumeInspected.hidden=true;
@@ -249,6 +250,7 @@ $('inspect').onclick=async()=>{
     if(run!==inspection)return;
     detected=result;
     showDiagnosis(result);
+    if(!$('health').hidden)$('diagnosticRule').scrollIntoView({block:'nearest'});
   }catch{if(run===inspection)$('why').textContent=tr('未检测到其他窗口');}
   finally{if(run===inspection)$('inspect').disabled=false;}
 };
@@ -260,12 +262,13 @@ $('attach').onclick=()=>{
 };
 $('verify').onclick=async()=>{
   if(checking||!active)return;
-  checking=true;renderStatus();
+  checking=true;hookCheck='checking';renderStatus();
   $('verified').textContent=tr('请在 8 秒内按 F8');
   try{
     const ok=await invoke('verify_hook');
+    hookCheck=ok?'passed':'not_confirmed';
     $('verified').textContent=tr(ok?'已收到 F8，钩子响应正常':'未确认响应，请重试或重新启用保护')+' · '+new Date().toLocaleTimeString();
-  }catch{$('verified').textContent=tr('无法自检');}
+  }catch{hookCheck='failed';$('verified').textContent=tr('无法自检');}
   finally{checking=false;renderStatus();}
 };
 $('restart').onclick=async()=>{

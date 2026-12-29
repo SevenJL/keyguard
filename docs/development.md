@@ -51,6 +51,12 @@ cargo run --locked
 
 **演练**。保护关闭时，前台 WebView2 在 30 秒内将支持的快捷键传给同一个规则模拟器。演练不申请键盘钩子，不取消原始事件。失焦或关闭时，递增请求序号，防止过期结果重新显示。
 
+**批量迁移与复制**。[迁移](../ui/migrate.js)在预览和提交时分别检查目标，并从扫描结果推断旧绑定的来源。推断不写回配置。批量修改先写撤销副本，再通过既有保存事务更新路径。[配置复制](../ui/profiles.js)按选择投影字段，处理失效的关联规则，预览过期则拒绝确认。[手势校准](../ui/calibrate.js)只测量按钮事件，安全范围内的建议先写入表单。
+
+**诊断与报告**。[诊断面板](../ui/diagnostics.js)将采样的 EXE 与当前作用范围比对。Rust 使用独立键盘状态模拟首次按下，读取一次放行目标但不消费。诊断报告从固定字段构建，不使用原始错误文本。签名通过 [WinVerifyTrust](https://learn.microsoft.com/windows/win32/api/wintrust/nf-wintrust-winverifytrust) 检查当前 EXE，设置 `WTD_CACHE_ONLY_URL_RETRIEVAL`，结果通过固定枚举输出。
+
+**进程退出暂停**。[进程会话](../src/exit_pause.rs)仅跟踪本机同登录会话中绑定的可执行路径。初次查找及一组进程全部退出后读取进程快照。期间按约 300 毫秒以上间隔检查已有句柄，用创建时间区分重叠实例和重新启动。用户解除保护时清除句柄。
+
 **游戏库**。 `src/library.rs` 在阻塞任务池读取 Steam、Epic 清单、GOG 注册信息及用户手选的本地目录，不在键盘回调或前台轮询中遍历目录。单份清单不超过 1 MiB，游戏目录向下最多四层，每款最多检查 5,000 项，单次候选搜索最多检查 150,000 项。原生任务按请求编号上报检查数量，关闭工具或启动新任务会取消旧任务，磁盘遍历串行执行。先为 Epic 显式入口保留路径，通用搜索优先访问常见可执行文件目录。安装路径必须属于本机磁盘，跳过重解析点。结果只作为候选项，最终绑定仍走完整配置校验。
 
 **按规则放行**。全局和各游戏配置支持可选的 double_ms、hold_ms 和 whitelist。启用 no_replay 后，编译时清除长按标志，原配置中的长按规则保持不变。`src/gestures.rs` 使用键盘事件时间差及前台窗口和配置变更标记判断短按与长按。双击放行物理第二次按下。长按在松开时再次核对前台和修饰键，通过 [SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) 发送一对主键事件。仅跳过带本次回放标记的注入事件，注入事件不参与手势。此功能没有开放通用模拟输入命令。
@@ -113,6 +119,10 @@ node tests/options.cjs
 node tests/library-extra.cjs
 node tests/profiles.cjs
 node tests/tray-extra.cjs
+node tests/migrate.cjs
+node tests/customize.cjs
+node tests/exit-pause.cjs
+node tests/diagnostics.cjs
 ```
 
 [工具回归测试](../tests/tools.cjs) 还覆盖扫描差异、全屏、暂停、统计、配置校验、主题和语言。[新增功能测试](../tests/studio.cjs) 覆盖延迟提交、模板与回滚、路径拒绝、自动保护授权、按游戏统计、诊断、精确搜索、放行和四语言布局。测试使用模拟的 GitHub 响应与原生接口，不更改实际登录项。
@@ -120,6 +130,8 @@ node tests/tray-extra.cjs
 [恢复测试](../tests/recovery.cjs) 通过隔离的 Edge 会话模拟无效路径、损坏的 JSON、存储空间不足、原生更新失败和登录项读写异常。检查撤销快照、自动等待授权及最近一份异常原文是否按预期保留。
 
 [游戏库与备份界面测试](../tests/features.cjs) 验证游戏库去重与批量添加、放行设置隔离、冲突提示、自动备份上限、预览恢复和多语言布局。另外四套回归分别覆盖前台演练与时长边界、路径修复、配置对比与单游戏恢复、托盘暂停与提示偏好。原生单元测试用临时目录构建 Steam、Epic 和 GOG 样例，用合成时间验证手势边界，不向游戏发送按键。
+
+v0.7.0 增加了迁移、配置选择复制与校准、退出暂停和诊断报告四套回归。覆盖来源冲突、过期预览、备份失败回滚、手势样本清除、脱敏与导出内容一致性。13 套 Edge 测试均纳入 Windows CI。
 
 ### 测试编译完成的 EXE
 
@@ -131,7 +143,7 @@ cargo build --release --locked
 .\tests\executable.ps1
 ```
 
-第二个脚本验证构建资源及未签名制品拒绝逻辑。最后一个脚本使用隔离的 WebView2 数据目录和临时本机调试端口，检查真实前端与 Rust 的配置迁移、白名单、单游戏恢复、重复来源校验和本轮暂停。它仅绑定虚构路径，不发送按键，不写入正式用户配置。本机测试数据保留在 `target/qa`。请仅测试可信构建。
+第二个脚本验证构建资源及未签名制品拒绝逻辑。最后一个脚本使用隔离的 WebView2 数据目录和临时本机调试端口，检查真实前端与 Rust 的配置迁移、白名单、单游戏恢复、重复来源校验和本轮暂停。它还会核对离线签名状态和报告，验证规则预判不会消耗放行次数。[双进程测试](../tests/exit-pause-real.cjs)在临时目录运行两个等待管道关闭的 Node 副本，分别退出，检查是否保留或恢复保护。测试只绑定虚构或临时路径，不发送按键，不写入正式用户配置。本机测试数据保留在 `target/qa`。请仅测试可信构建。
 
 Windows CI 会检查 [WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 版本。若 GitHub 托管运行器缺少运行时，工作流先验证微软引导安装程序的签名，再静默安装。此步骤只用于测试环境，KeyGuard 本身不会安装运行时。
 
@@ -143,18 +155,18 @@ Windows CI 会检查 [WebView2 Runtime](https://learn.microsoft.com/microsoft-ed
 
 默认使用 SignPath。选择维护者本地签名时，请在推送标签前阅读[本地签名流程](signing.md#选择本地签名的单个标签)。
 
-先完成 [SignPath 配置预检和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.6.2` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+先完成 [SignPath 配置预检和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.7.0` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
 
 ```powershell
 git switch main
 git pull --ff-only
 git log -1 --oneline
-git tag -a v0.6.2 -m "KeyGuard v0.6.2"
-git push origin refs/tags/v0.6.2
+git tag -a v0.7.0 -m "KeyGuard v0.7.0"
+git push origin refs/tags/v0.7.0
 ```
 
 - 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
-- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.6.2`（Python 3.10+），再按上文构建。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.7.0`（Python 3.10+），再按上文构建。
 - Windows 检查和测试通过后，流程核对 EXE 元数据并向 SignPath 提交签名。维护者审批通过后，工作流在 Windows 验证签名和时间戳，对已签名 EXE 生成 SHA-256，从 CHANGELOG.md 提取同版本章节作为发布说明。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
 - 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
 

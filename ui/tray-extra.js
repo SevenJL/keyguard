@@ -17,11 +17,17 @@ const gameCaption=document.createElement('span');
 const sessionButton=document.createElement('button');
 sessionButton.id='toggleGamePause';
 sessionButton.type='button';
-gameRow.append(gameCaption,sessionButton);
+const exitPauseButton=document.createElement('button');
+exitPauseButton.id='pauseUntilExit';
+exitPauseButton.type='button';
+exitPauseButton.textContent=local('暂停至游戏退出','Pause until game exit','ゲーム終了まで停止');
+gameRow.append(gameCaption,sessionButton,exitPauseButton);
 const trayHint=document.createElement('p');
-trayHint.textContent=local('开启指定游戏保护后，可在托盘中单独暂停游戏。解除保护后重置。',
-  'Use the tray to pause individual game profiles. Stopping protection clears these pauses.',
-  '指定ゲームの保護中はトレイからゲームごとに一時停止できます。保護を終了するとリセットされます。');
+trayHint.id='pauseHint';
+trayHint.textContent=local('暂停至游戏退出时，切到桌面不会恢复。绑定的游戏进程全部退出后，下次启动会重新保护。也可从托盘提前恢复。',
+  'Switching windows keeps the game paused. Once all linked processes exit, protection resumes on the next launch. Use the tray to resume early.',
+  '別の画面に切り替えても停止は続きます。登録したすべてのプロセスが終了すると次回の起動から保護します。トレイから手動で再開できます。');
+exitPauseButton.setAttribute('aria-describedby',trayHint.id);
 $('requireFull').closest('label').after(tipLabel,gameRow,trayHint);
 
 async function setGameTips(enabled,save){
@@ -47,13 +53,22 @@ async function setGameTips(enabled,save){
 tips.onchange=()=>setGameTips(tips.checked,true);
 setGameTips(localStorage.getItem(tipKey)==='yes',false);
 
-let suspendedGames=new Set(),suspendedGame=null;
+let suspendedGames=new Set(),untilExitGames=new Set(),suspendedGame=null;
 let trayList=null,visiblePaused=0,diagnosisState=null;
+function pauseDescription(name){
+  return untilExitGames.has(name)
+    ?local('暂停至游戏退出','Paused until game exit','ゲーム終了まで停止中')
+    :local('本轮暂停','Paused this session','今回のみ一時停止');
+}
 function syncTrayExtras(state){
   const names=state.active?state.suspended??[]:[];
   if(names.length!==suspendedGames.size||names.some(name=>!suspendedGames.has(name))){
     suspendedGames=new Set(names);
     trayList=null;
+  }
+  const exiting=state.active?state.until_exit??[]:[];
+  if(exiting.length!==untilExitGames.size||exiting.some(name=>!untilExitGames.has(name))){
+    untilExitGames=new Set(exiting);
   }
   suspendedGame=state.active?state.suspended_game:null;
 }
@@ -63,10 +78,13 @@ function renderTrayExtras(){
   const available=active&&config.automatic;
   gameRow.hidden=!available||!profile||profile.disabled||!profile.selected.length;
   if(!gameRow.hidden){
-    gameCaption.textContent=profile.name;
-    gameCaption.title=profile.name;
+    const suspended=suspendedGames.has(profile.name);
+    gameCaption.textContent=(suspended?pauseDescription(profile.name)+' · ':'')+profile.name;
+    gameCaption.title=gameCaption.textContent;
+    exitPauseButton.disabled=pending;
+    exitPauseButton.hidden=suspended;
     sessionButton.disabled=pending;
-    sessionButton.textContent=suspendedGames.has(profile.name)
+    sessionButton.textContent=suspended
       ?local('恢复此游戏','Resume this game','このゲームを再開')
       :local('本轮暂停此游戏','Pause for this session','今回のみ一時停止');
   }
@@ -86,8 +104,8 @@ function renderTrayExtras(){
     }
   }
   if(!diagnosisState||diagnosisState.config!==config||diagnosisState.active!==active||
-     diagnosisState.paused!==!!paused||diagnosisState.games!==suspendedGames){
-    diagnosisState={config,active,paused:!!paused,games:suspendedGames};
+     diagnosisState.paused!==!!paused||diagnosisState.games!==suspendedGames||diagnosisState.exits!==untilExitGames){
+    diagnosisState={config,active,paused:!!paused,games:suspendedGames,exits:untilExitGames};
     if(detected&&!$('inspect').disabled&&$('kit').open)showDiagnosis(detected);
   }
   if(!available||!visiblePaused)return;
@@ -95,26 +113,34 @@ function renderTrayExtras(){
   const line=$('summary');
   if(suspendedGame&&!paused){
     $('state').textContent=tr('已暂停');
-    line.textContent=local('本轮暂停','Paused this session','今回のみ一時停止')+' · '+suspendedGame;
+    line.textContent=pauseDescription(suspendedGame)+' · '+suspendedGame;
   }else{
-    line.textContent+=' · '+local('本轮暂停 '+n+' 款',n+' paused this session','今回のみ停止 '+n+' 件');
+    line.textContent+=' · '+local('已暂停 '+n+' 款',n+' paused','一時停止中 '+n+' 件');
   }
   line.title=line.textContent;
 }
 
-sessionButton.onclick=async()=>{
+async function changeGamePause(untilExit){
   const game=current();
-  if(!active||!config.automatic||!game||pending)return;
+  if(!active||!config.automatic||!game||game.disabled||!game.selected.length||pending)return;
+  if(untilExit&&suspendedGames.has(game.name))return;
   pending=true;
   revision++;
   renderStatus();
   $('kitMsg').textContent='';
   try{
-    sync(await invoke('suspend_game',{name:game.name,paused:!suspendedGames.has(game.name)}));
+    sync(await (untilExit?invoke('pause_until_exit',{name:game.name}):
+      invoke('suspend_game',{name:game.name,paused:!suspendedGames.has(game.name)})));
   }catch(error){
-    $('kitMsg').textContent=errorText(error);
+    $('kitMsg').textContent=error==='gameNotRunning'
+      ?local('请先启动此游戏，再暂停至退出。','Start this game before pausing it until exit.','先にゲームを起動してください。')
+      :error==='processUnavailable'
+        ?local('无法检查游戏进程，可改用本轮暂停。','Cannot check game processes. Try pausing for this session.','プロセスを確認できません。今回のみ一時停止をお試しください。')
+        :errorText(error);
   }finally{
     pending=false;
     renderStatus();
   }
-};
+}
+sessionButton.onclick=()=>changeGamePause(false);
+exitPauseButton.onclick=()=>changeGamePause(true);

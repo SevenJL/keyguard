@@ -114,6 +114,60 @@ pub fn open_release() -> Result<(), String> {
     Ok(())
 }
 
+// Query the running executable only. No path or certificate details leave
+// this command. Do not contact a CA just to prepare a support report.
+fn trust_result(code: i32) -> &'static str {
+    use windows_sys::Win32::Foundation::*;
+    match code {
+        0 => "trusted",
+        TRUST_E_NOSIGNATURE => "unsigned",
+        CERT_E_UNTRUSTEDROOT => "untrusted_root",
+        CERT_E_EXPIRED => "expired",
+        TRUST_E_BAD_DIGEST => "bad_digest",
+        TRUST_E_EXPLICIT_DISTRUST => "distrusted",
+        _ => "unknown",
+    }
+}
+
+fn check_signature() -> &'static str {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::WinTrust::*;
+    let Ok(exe) = std::env::current_exe() else {
+        return "unknown";
+    };
+    let path: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
+    let mut file = WINTRUST_FILE_INFO {
+        cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: path.as_ptr(),
+        ..Default::default()
+    };
+    let mut data = WINTRUST_DATA {
+        cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        fdwRevocationChecks: WTD_REVOKE_NONE,
+        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        ..Default::default()
+    };
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    // SAFETY: path, file and data live until the corresponding close action.
+    unsafe {
+        let result = WinVerifyTrust(null_mut(), &mut action, (&raw mut data).cast());
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(null_mut(), &mut action, (&raw mut data).cast());
+        trust_result(result)
+    }
+}
+
+#[tauri::command]
+pub async fn signature_status() -> &'static str {
+    tauri::async_runtime::spawn_blocking(check_signature)
+        .await
+        .unwrap_or("unknown")
+}
+
 fn atomic_write(path: &std::path::Path, data: &str) -> io::Result<()> {
     use std::io::Write;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -134,20 +188,20 @@ fn atomic_write(path: &std::path::Path, data: &str) -> io::Result<()> {
 
 #[tauri::command]
 pub async fn export_config(window: tauri::Window, data: String) -> Result<bool, String> {
-    if data.len() > 1_048_576
-        || !serde_json::from_str::<serde_json::Value>(&data).is_ok_and(|j| {
-            matches!(
-                j["format"].as_str(),
-                Some("keyguard-1" | "keyguard-2" | "keyguard-rules-1")
-            )
-        })
-    {
-        return Err("Invalid configuration or file exceeds 1 MiB".into());
+    let invalid = "Invalid configuration or file exceeds 1 MiB";
+    if data.len() > 1_048_576 {
+        return Err(invalid.into());
     }
+    let json: serde_json::Value = serde_json::from_str(&data).map_err(|_| invalid)?;
+    let filename = match json["format"].as_str() {
+        Some("keyguard-1" | "keyguard-2" | "keyguard-rules-1") => "KeyGuard.json",
+        Some("keyguard-diagnostics-1") => "KeyGuard-diagnostics.json",
+        _ => return Err(invalid.into()),
+    };
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
     tauri::async_runtime::spawn_blocking(move || unsafe {
         let mut buf = vec![0u16; 32768];
-        for (slot, c) in buf.iter_mut().zip("KeyGuard.json".encode_utf16()) {
+        for (slot, c) in buf.iter_mut().zip(filename.encode_utf16()) {
             *slot = c;
         }
         let mut dialog = OPENFILENAMEW {
@@ -180,6 +234,15 @@ pub async fn export_config(window: tauri::Window, data: String) -> Result<bool, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trust_failures_are_not_reported_as_verified() {
+        use windows_sys::Win32::Foundation::*;
+        assert_eq!(super::trust_result(0), "trusted");
+        assert_eq!(super::trust_result(TRUST_E_NOSIGNATURE), "unsigned");
+        assert_eq!(super::trust_result(CERT_E_UNTRUSTEDROOT), "untrusted_root");
+        assert_eq!(super::trust_result(TRUST_E_BAD_DIGEST), "bad_digest");
+        assert_eq!(super::trust_result(1), "unknown");
+    }
     #[test]
     fn atomic_replacement() {
         let path = std::env::temp_dir().join(format!("keyguard-test-{}.json", std::process::id()));

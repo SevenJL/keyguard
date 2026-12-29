@@ -23,16 +23,20 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 *预览使用示例配置和扫描数据。实际结果取决于 Windows 和正在运行的软件。*
 
-## [v0.6.2](https://github.com/SevenJL/keyguard/releases/tag/v0.6.2) 修复与优化
+## [v0.7.0](https://github.com/SevenJL/keyguard/releases/tag/v0.7.0) 游戏诊断与配置管理
 
-- **路径修复更谨慎**　不再推荐已知属于其他游戏的程序。网络盘、链接和无权读取的路径会单独列出。打开「更多候选」可分批查看同名 EXE。
-- **配置更改有预览**　套用模板前如果规则变化，程序会刷新差异。旧备份含重复游戏来源时，可以选择保留哪一款游戏的关联，其他游戏的路径和规则会保留。
-- **暂停与诊断保持一致**　同一次编辑中改名并换路径，或暂时清空规则再加回，本轮暂停都会保留。可从「工具 → 诊断」直接恢复该游戏。
-- **按键测试更稳定**　切换配置不会带入上次测试结果。演练计时不受系统时间回拨影响。修改白名单时保留尚未保存的时长草稿。
+| 想做什么 | 操作 |
+| --- | --- |
+| [查明某个组合为什么被拦截](docs/usage.md#排查游戏未生效) | 「工具 → 诊断」检测游戏窗口，再点选组合。查看实际匹配的配置、暂停原因、命中规则或白名单。预判不会发送按键或消耗放行次数。 |
+| [游戏库换盘后批量改路径](docs/usage.md#批量迁移游戏路径) | 「工具 → 游戏库 → 批量迁移游戏路径」选择旧、新目录，预览冲突后只改勾选项。保留撤销副本，游戏文件留在原处。 |
+| [只复制需要的设置](docs/usage.md#选择要复制的配置项) | 「工具 → 规则模板 → 配置对比」分别选择规则、匹配、放行、白名单和两种时长。保留目标的名称、路径、来源和启停状态。 |
+| [校准双击或长按](docs/usage.md#手势校准) | 「工具 → 放行与冲突 → 放行时长与白名单」用测试按钮测量，核对建议后再点「保存时长」。 |
+| [只暂停到游戏退出](docs/usage.md#暂停至游戏退出) | 在指定游戏运行时打开「工具 → 范围」。切出游戏不解除暂停，关联的本次进程全部退出后恢复。 |
+| [导出脱敏报告](docs/usage.md#导出脱敏诊断报告) | 「工具 → 诊断 → 预览报告」先检查内容，再保存 JSON。报告不含用户名、路径、游戏名或具体按键。 |
 
-[完整更新记录](CHANGELOG.md) · [下载 v0.6.2](https://github.com/SevenJL/keyguard/releases/download/v0.6.2/KeyGuard-windows-x64.exe)
+[完整更新记录](CHANGELOG.md) · [下载 v0.7.0](https://github.com/SevenJL/keyguard/releases/download/v0.7.0/KeyGuard-windows-x64.exe)
 
-## [v0.6.0](https://github.com/SevenJL/keyguard/releases/tag/v0.6.0) 游戏管理与按键放行
+## 游戏管理与按键放行
 
 | 想做什么 | 在哪里设置 |
 | --- | --- |
@@ -62,7 +66,7 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 在 Windows x64 上，下载 [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe) 后直接运行，无需登录 GitHub 或解压。若系统缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，请先安装。
 
-**v0.6.2 使用维护者的临时自签名证书和 DigiCert 时间戳，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
+**v0.7.0 使用维护者的临时自签名证书和 DigiCert 时间戳，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
 
 ## 从源码构建
 

@@ -48,7 +48,7 @@ jobs:
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          foreach ($test in 'ui','tools','studio','recovery','features','options','library-extra','profiles','tray-extra') {
+          foreach ($test in 'ui','tools','studio','recovery','features','options','library-extra','profiles','tray-extra','migrate','customize','exit-pause','diagnostics') {
             node "tests/$test.cjs"
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }

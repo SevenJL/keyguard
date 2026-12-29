@@ -110,18 +110,20 @@ impl Controls {
             .saturating_sub(self.millis())
             .div_ceil(1000)
     }
-    fn consume(&self, c: Chord, kb: &Keyboard) -> bool {
-        if !kb.can_pass(c) {
-            return false;
-        }
+    // A preview can check the same target and timeout without consuming a pass.
+    pub fn pending_pass(&self, c: Chord) -> Option<u64> {
         let value = self.once.load(Ordering::Acquire);
         let id = value & 0xffff;
-        (value >> 16) > self.millis()
-            && (id == 0 || id == 1 + 256 * c.mods as u64 + c.key as u64)
-            && self
-                .once
-                .compare_exchange(value, 0, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
+        ((value >> 16) > self.millis() && (id == 0 || id == 1 + 256 * c.mods as u64 + c.key as u64))
+            .then_some(value)
+    }
+    fn consume(&self, c: Chord, kb: &Keyboard) -> bool {
+        kb.can_pass(c)
+            && self.pending_pass(c).is_some_and(|value| {
+                self.once
+                    .compare_exchange(value, 0, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+            })
     }
     fn millis(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
@@ -573,6 +575,8 @@ mod tests {
         let mut kb = Keyboard::new([false; 256]);
         let r = keys::compile(&[tab]).unwrap();
         c.arm(true, Some(tab));
+        assert!(c.pending_pass(tab).is_some());
+        assert!(c.pending_pass(Chord { mods: 1, key: 115 }).is_none());
         assert!(!c.consume(Chord { mods: 1, key: 115 }, &kb));
         kb.event(&r, 164, false);
         assert_eq!(kb.event(&r, 9, false), Action::Block);

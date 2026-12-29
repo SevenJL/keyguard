@@ -15,7 +15,7 @@ $work = Join-Path $env:LOCALAPPDATA "KeyGuard-CI\$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path "$work/tests", "$work/.github/scripts" -Force
 # Keep the checkout permissions intact. The medium-integrity child only
 # needs the smoke test, the locked Playwright installation and this EXE.
-Copy-Item "$root/tests/executable.*", "$root/tests/node_modules" -Destination "$work/tests" -Recurse
+Copy-Item "$root/tests/executable.*", "$root/tests/exit-pause-real.cjs", "$root/tests/node_modules" -Destination "$work/tests" -Recurse
 Copy-Item "$PSScriptRoot/windows-artifact.ps1" -Destination "$work/.github/scripts"
 Copy-Item -LiteralPath $Executable -Destination "$work/KeyGuard.exe"
 if ((Get-FileHash $Executable).Hash -ne (Get-FileHash "$work/KeyGuard.exe").Hash) {

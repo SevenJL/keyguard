@@ -7,8 +7,16 @@ param(
 . "$PSScriptRoot/../.github/scripts/windows-artifact.ps1"
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 Assert-KeyGuardMetadata $exe $Version
-if ($RequireFoundationSignature) {
-    Assert-FoundationSignature (Get-AuthenticodeSignature -LiteralPath $exe)
+$signature = Get-AuthenticodeSignature -LiteralPath $exe
+if ($RequireFoundationSignature) { Assert-FoundationSignature $signature }
+$expected = switch ($signature.Status) {
+    'NotSigned' { 'unsigned' }
+    'Valid' { 'trusted' }
+    default {
+        if ($signature.StatusMessage -eq [ComponentModel.Win32Exception]::new(0x800B0109).Message) {
+            'untrusted_root'
+        } else { throw 'Unexpected signature status for the tested executable.' }
+    }
 }
 if (Get-Process -Name 'KeyGuard*' -ErrorAction SilentlyContinue) {
     throw 'Close KeyGuard before running this isolated smoke test.'
@@ -43,7 +51,7 @@ try {
         $app.Refresh()
         throw "WebView2 startup timed out. Profile created: $created. Window: $($app.MainWindowTitle)"
     }
-    node "$PSScriptRoot/executable.cjs" $port $Version
+    node "$PSScriptRoot/executable.cjs" $port $Version $expected
     if ($LASTEXITCODE) { throw 'KeyGuard executable smoke test failed' }
 } finally {
     $env:WEBVIEW2_USER_DATA_FOLDER = $oldData

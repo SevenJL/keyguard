@@ -1,3 +1,4 @@
-#sessionGame span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sessionGame{flex-wrap:wrap;padding:8px 0}
+#sessionGame span{flex:1 1 125px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sessionGame button,#gameTips{flex:none}
-#sessionGame[hidden]{display:none}
+#sessionGame[hidden],#pauseUntilExit[hidden]{display:none}

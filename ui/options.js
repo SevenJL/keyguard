@@ -46,6 +46,10 @@ function syncRuleControls(force=false){
   $('addException').disabled=$('exception').disabled=disabled||!$('exception').value;
   for(const button of $('exceptionList').querySelectorAll('button'))button.disabled=disabled;
   $('ruleModes').inert=disabled;
+  if($('calibration')){
+    $('calibration').inert=disabled;
+    if(disabled)$('calibration').open=false;
+  }
 }
 function renderInputOptions(item){
   const tap=item.double_ms??400,hold=item.hold_ms??800;

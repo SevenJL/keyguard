@@ -123,6 +123,15 @@ fn valid_root(path: &Path) -> bool {
     path.parent().is_some() && safe_path(path) && path.is_dir()
 }
 
+// A one-time move must not register either folder for future discovery.
+#[tauri::command]
+pub async fn pick_migration_folder(window: tauri::Window) -> Result<Option<String>, String> {
+    let owner = window.hwnd().map_err(|_| "dialogError")?.0 as usize;
+    tauri::async_runtime::spawn_blocking(move || pick_folder(owner))
+        .await
+        .map_err(|_| "dialogError")?
+}
+
 #[tauri::command]
 pub async fn add_library_root(window: tauri::Window) -> Result<Vec<String>, String> {
     let owner = window.hwnd().map_err(|_| "dialogError")?.0 as usize;

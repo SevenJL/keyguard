@@ -316,12 +316,18 @@ function sync(state) {
   $('holdErrors').hidden=!failed;
   $('holdErrors').textContent=local('本轮长按发送失败或不完整，次数 ','Failed or partial hold inputs this session · ','長押しの送信失敗または一部送信の回数 ')+failed+
     local('。请检查应用权限，或改用双击放行。','. Check app permissions or use double tap.','。権限を確認するか二度押しを使ってください。');
+  if(active!==state.active){
+    hookCheck='not_run';
+    $('verified').textContent='';
+  }
   active = state.active;
   count = state.count;
+  const wasArmed=!!once;
   once=active?state.once||0:0;
   paused = active ? state.paused || 0 : 0;
   matched = active ? state.game : null;
   syncTrayExtras(state);
+  if(wasArmed!==!!once&&detected&&$('kit').open)showDiagnosis(detected);
 }
 async function commit(next, index, toggle=false) {
   if (pending || !ready || (needsRecovery && !(active && toggle))) return false;

@@ -2,7 +2,17 @@
 #profileCompare summary{cursor:pointer;color:var(--green);font-weight:600}
 #profileCompare>div:first-of-type{display:grid;align-items:center;gap:8px;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
 #profileCompare select,#restoreScope{font-size:13px;height:34px;min-width:0;text-overflow:ellipsis}
-#profileResult{font-size:12px;max-height:23vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;user-select:text;line-height:1.75;scrollbar-width:thin}
+#profileResult,#fieldDiff{font-size:12px;max-height:23vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;user-select:text;line-height:1.75;scrollbar-width:thin}
+#copyFields{min-width:0;border:0;border-top:1px solid var(--line);padding:8px 0 0;margin:12px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px}
+#copyFields legend{padding:0 8px 0 0;font-weight:600}
+#copyFields label{display:flex;gap:8px;align-items:center;cursor:pointer;min-height:24px}
+#copyFields input{flex:none;accent-color:#108362;margin:0;width:16px;height:16px}
+#profileCompare p{font-size:12px;line-height:1.5;margin-bottom:8px}
+#profileCompare .buttons{margin-top:8px;flex-wrap:wrap}
+#fieldDiff:not(:empty){padding:6px 10px;border-left:3px solid var(--green);background:#1083620c}
+#fieldDiff:first-line{font-weight:600;color:var(--green)}
+#applyFields{background:#108362;border-color:#108362;color:white}
+#applyFields:hover{background:#076347}
 #restoreLabel{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:10px;font-size:13px;margin-top:8px}
 #restoreLabel[hidden]{display:none}
 #importSummary,#optionsMsg{overflow-wrap:anywhere}

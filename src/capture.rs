@@ -19,6 +19,7 @@ pub struct Outcome {
     pub trigger: bool,
     pub whitelisted: bool,
     pub unavailable: bool,
+    pub once: Option<Chord>,
 }
 
 #[tauri::command]
@@ -44,6 +45,46 @@ fn simulate(
     pass_key: u8,
     whitelist: Vec<Chord>,
 ) -> Result<Outcome, String> {
+    preview(chord, selected, flex, pass_key, whitelist, |_| false)
+}
+
+#[tauri::command]
+pub fn explain_rule(
+    state: tauri::State<'_, crate::Shared>,
+    chord: Chord,
+    selected: Vec<Chord>,
+    flex: Vec<Chord>,
+    whitelist: Vec<Chord>,
+) -> Result<Outcome, String> {
+    let controls = {
+        let g = state.lock().unwrap();
+        g.worker
+            .as_ref()
+            .filter(|w| w.active())
+            .map(|w| w.controls.clone())
+    };
+    preview(
+        chord,
+        selected,
+        flex,
+        crate::native::pass_trigger(),
+        whitelist,
+        |hit| {
+            controls
+                .as_ref()
+                .is_some_and(|c| c.pending_pass(hit).is_some())
+        },
+    )
+}
+
+fn preview(
+    chord: Chord,
+    selected: Vec<Chord>,
+    flex: Vec<Chord>,
+    pass_key: u8,
+    whitelist: Vec<Chord>,
+    pending_pass: impl Fn(Chord) -> bool,
+) -> Result<Outcome, String> {
     if !chord.allowed() {
         return Err("invalidRule".into());
     }
@@ -59,11 +100,17 @@ fn simulate(
     .configure(rules, false)?;
     let mut kb = Keyboard::new([false; 256]);
     let mut win = None;
+    let mut once = None;
     for (flag, key) in [(CTRL, 162), (ALT, 164), (SHIFT, 160), (WIN, LWIN)] {
         if chord.mods & flag != 0 {
             kb.event(&rules, key, false);
             if flag == WIN {
-                win = kb.hit;
+                if kb.hit.is_some_and(&pending_pass) {
+                    once = kb.hit;
+                    kb.allow_press(key);
+                } else {
+                    win = kb.hit;
+                }
             }
         }
     }
@@ -71,7 +118,11 @@ fn simulate(
     if !trigger {
         kb.event(&rules, chord.key, false);
     }
+    if once.is_none() {
+        once = kb.hit.filter(|&hit| kb.can_pass(hit) && pending_pass(hit));
+    }
     Ok(Outcome {
+        once,
         trigger,
         whitelisted: !trigger && rules.exempts(chord),
         unavailable: kb.hit.is_some_and(|hit| !kb.can_pass(hit)),
@@ -320,6 +371,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out.main, Some(Chord { mods: CTRL, key: 9 }));
+    }
+
+    #[test]
+    fn diagnostic_pass_is_targeted_and_spent_at_most_once() {
+        let win = Chord { mods: 0, key: LWIN };
+        let desktop = Chord {
+            mods: WIN,
+            key: b'D',
+        };
+        let result = preview(desktop, vec![win, desktop], vec![], 0, vec![], |_| true).unwrap();
+        assert_eq!(result.once, Some(win));
+        assert_eq!(result.main, Some(desktop));
+        assert!(!result.win);
+        let blocked = preview(desktop, vec![win, desktop], vec![], 0, vec![], |c| {
+            c == desktop
+        })
+        .unwrap();
+        assert!(blocked.win && blocked.unavailable && blocked.once.is_none());
+        let tab = Chord { mods: ALT, key: 9 };
+        let extra = Chord {
+            mods: ALT | SHIFT,
+            key: 9,
+        };
+        let allowed = preview(extra, vec![tab], vec![tab], 0, vec![], |c| c == tab).unwrap();
+        assert_eq!(allowed.once, Some(tab));
+        let exception = preview(extra, vec![tab], vec![tab], 0, vec![extra], |_| true).unwrap();
+        assert!(exception.whitelisted && exception.once.is_none());
     }
 
     #[test]

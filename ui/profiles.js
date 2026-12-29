@@ -45,6 +45,125 @@ function profileMetadata(item){
   return rows;
 }
 
+// A matching option or gesture belongs to a particular shortcut. Copy it
+// only where the shortcut exists in both profiles. Leave target-only keys as
+// they were unless the user is explicitly replacing the list of rules.
+function projectProfile(source,target,fields){
+  const item={...target};
+  if(fields.has('selected'))item.selected=source.selected.slice();
+  const shared=new Set(source.selected);
+  for(const key of ['flex','double','hold']){
+    const copy=fields.has(key==='flex'?'flex':'modes');
+    const before=new Set(target[key]),after=new Set(source[key]);
+    item[key]=item.selected.filter(id=>(copy&&shared.has(id)?after:before).has(id));
+  }
+  for(const key of ['double_ms','hold_ms']){
+    if(!fields.has(key))continue;
+    if(source[key]===undefined)delete item[key];
+    else item[key]=source[key];
+  }
+  if(fields.has('whitelist'))item.whitelist=source.whitelist?.slice();
+  const exceptions=item.whitelist??[];
+  pruneModes(item);
+  if(!item.whitelist?.length)delete item.whitelist;
+  const invalid=exceptions.filter(id=>!item.whitelist?.includes(id));
+  return {item,invalid};
+}
+
+function setupFieldCopy(panel,from,to){
+  const group=document.createElement('fieldset'),title=document.createElement('legend');
+  group.id='copyFields';
+  title.textContent=local('选择要复制的内容','Choose what to copy','コピーする項目');
+  group.append(title);
+  for(const [key,caption] of [
+    ['selected',local('替换规则列表','Replace shortcut list','ルール一覧を置換')],
+    ['flex',local('匹配方式','Matching','一致方式')],
+    ['modes',local('放行方式','Pass modes','許可方式')],
+    ['whitelist',profileFields.whitelist],
+    ['double_ms',profileFields.double],
+    ['hold_ms',profileFields.hold]
+  ]){
+    const label=document.createElement('label'),box=document.createElement('input');
+    box.type='checkbox';
+    box.value=key;
+    label.append(box,caption);
+    group.append(label);
+  }
+  const help=document.createElement('p'),diff=document.createElement('div'),buttons=document.createElement('div');
+  help.textContent=local('保留游戏名称、路径、来源和启停状态。保留规则列表时，仅对共有快捷键复制匹配和放行方式。白名单按整份替换。',
+    'Names, paths, sources and enabled states stay unchanged. Keeping the shortcut list limits matching and mode changes to shared shortcuts. Exceptions replace the entire list.',
+    '名前、パス、出所、有効状態は保持します。ルール一覧を維持すると、一致・許可方式は共通のキーだけに反映されます。例外は全件置き換えます。');
+  diff.id='fieldDiff';
+  diff.setAttribute('role','status');
+  buttons.className='buttons';
+  const review=document.createElement('button'),apply=document.createElement('button');
+  review.id='previewFields';
+  review.textContent=local('预览复制','Preview copy','コピーを確認');
+  apply.id='applyFields';
+  apply.textContent=local('确认复制','Apply copy','コピーを適用');
+  buttons.append(review,apply);
+  panel.append(group,help,diff,buttons);
+  let plan=null;
+  const fields=()=>new Set(Array.from(group.querySelectorAll('input:checked'),el=>el.value));
+  function reset(clear=false){
+    if(clear)for(const el of group.querySelectorAll('input'))el.checked=false;
+    plan=null;
+    apply.hidden=true;
+    diff.textContent='';
+    review.disabled=from.value===to.value||!fields().size;
+  }
+  group.onchange=()=>reset();
+  review.onclick=()=>{
+    reset();
+    if(review.disabled||pending)return;
+    const profiles=[config,...config.games],source=profiles[Number(from.value)],target=profiles[Number(to.value)];
+    const options=fields();
+    const {item,invalid}=projectProfile(source,target,options);
+    const changes=profileDiff(target,item);
+    const messages=[from.selectedOptions[0].text+' → '+to.selectedOptions[0].text];
+    if(invalid.length&&options.has('whitelist')){
+      messages.push(local('白名单与目标规则冲突，请同时复制规则列表和匹配方式，或取消勾选白名单。','Incompatible exceptions. Copy the shortcut list and matching too, or uncheck exceptions.','例外が対象と一致しません。ルール一覧と一致方式もコピーするか、例外を外してください。'),
+        invalid.map(profileChord).join(', '));
+    }else if(!changes.length){
+      messages.push(tr('未变化'));
+    }else{
+      if(!item.selected.length&&target.selected.length)messages.push(local('目标规则将被清空。','This clears all target rules.','対象のルールがすべて消去されます。'));
+      if(invalid.length)messages.push(local('以下不再适用的白名单项将被移除。','Ineligible exceptions will be removed.','適用できなくなる例外を削除します。'));
+      if(item.hold?.length&&config.no_replay)messages.push(holdDisabled());
+      for(const id of [...item.double??[],...item.hold??[]]){
+        const reason=modeUnavailable(item,id);
+        if(reason)messages.push(profileChord(id)+' · '+reason);
+      }
+      messages.push(...changes);
+      plan={base:config,index:Number(to.value),item};
+      apply.hidden=false;
+    }
+    diff.textContent=messages.join('\n');
+    diff.scrollTop=0;
+    buttons.scrollIntoView({block:'nearest'});
+  };
+  apply.onclick=async()=>{
+    if(!plan||pending)return;
+    if(plan.base!==config){
+      reset();
+      diff.textContent=local('配置已更新，请重新预览。','Profiles changed. Preview again.','設定が変更されました。もう一度確認してください。');
+      return;
+    }
+    const {index,item}=plan;
+    const next=index?{...config,games:config.games.map((game,i)=>i===index-1?item:game)}:item;
+    panel.inert=true;
+    try{
+      if(await commit(next,editing)){
+        $('kit').close();
+        if($('toast').hidden||$('toast').textContent!==historyWarning()){
+          notify(local('已复制，可在设置中撤销。','Copied. Undo in Settings.','コピーしました。設定から元に戻せます。'));
+        }
+      }else diff.textContent=$('toast').textContent;
+    }finally{panel.inert=false;}
+  };
+  return reset;
+}
+
 function setupProfileCompare(){
   const panel=document.createElement('details'),title=document.createElement('summary');
   panel.id='profileCompare';
@@ -59,8 +178,10 @@ function setupProfileCompare(){
   to.setAttribute('aria-label',local('对比配置','Comparison profile','比較先'));
   pair.append(from,' → ',to);
   panel.append(title,pair,result);
+  const resetCopy=setupFieldCopy(panel,from,to);
   $('copyTarget').after(panel);
   function compare(){
+    resetCopy();
     const a=Number(from.value),b=Number(to.value);
     const profiles=[config,...config.games];
     const diff=profileDiff(profiles[a],profiles[b]);
@@ -82,6 +203,7 @@ function setupProfileCompare(){
   from.onchange=to.onchange=compare;
   panel.ontoggle=populate;
   $('studio').addEventListener('click',()=>{
+    resetCopy(true);
     panel.hidden=!config.games.length;
     panel.open=false;
     from.replaceChildren();
