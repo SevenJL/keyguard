@@ -32,6 +32,8 @@ jobs:
       - name: Set the Windows version from the release tag
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: python .github/scripts/set-version.py "$env:GITHUB_REF_NAME"
+      - name: Check WebView2 Runtime
+        run: .\.github\scripts\ensure-webview2.ps1
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Check formatting
@@ -190,6 +192,8 @@ jobs:
           artifact-ids: ${{ needs.sign.outputs.artifact-id }}
           merge-multiple: true
           path: dist
+      - name: Check WebView2 Runtime
+        run: .\source\.github\scripts\ensure-webview2.ps1
       - name: Verify and test the signed executable in an isolated profile
         env:
           VERSION: ${{ needs.windows.outputs.version }}

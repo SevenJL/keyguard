@@ -131,7 +131,9 @@ cargo build --release --locked
 .\tests\executable.ps1
 ```
 
-第二个脚本验证构建资源及未签名制品拒绝逻辑。最后一个脚本使用隔离的 WebView2 数据目录和临时本机调试端口，检查真实前端与 Rust 的配置迁移、白名单、单游戏恢复、重复来源校验和本轮暂停。它仅绑定虚构路径，不发送按键，不写入正式用户配置。测试数据保留在 `target/qa`。请仅测试可信构建。
+第二个脚本验证构建资源及未签名制品拒绝逻辑。最后一个脚本使用隔离的 WebView2 数据目录和临时本机调试端口，检查真实前端与 Rust 的配置迁移、白名单、单游戏恢复、重复来源校验和本轮暂停。它仅绑定虚构路径，不发送按键，不写入正式用户配置。本机测试数据保留在 `target/qa`。请仅测试可信构建。
+
+Windows CI 会检查 [WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 版本。若 GitHub 托管运行器缺少运行时，工作流先验证微软引导安装程序的签名，再静默安装。此步骤只用于测试环境，KeyGuard 本身不会安装运行时。
 
 签名后的文件可通过 `-Executable` 指定。基金会签名的发布制品需额外指定 `-RequireFoundationSignature`，并传入 `-Version` 和不带 v 前缀的标签版本号。工作流会在没有签名凭据的单独任务中执行这项检查，成功后才进入发布环节。
 

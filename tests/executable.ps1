@@ -15,23 +15,34 @@ if (Get-Process -Name 'KeyGuard*' -ErrorAction SilentlyContinue) {
 }
 $oldData = $env:WEBVIEW2_USER_DATA_FOLDER
 $oldArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-$profile = (New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "../target/qa/executable-$([guid]::NewGuid())") -Force).FullName
+$profiles = if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    Join-Path $env:LOCALAPPDATA 'KeyGuard-CI'
+} else {
+    Join-Path $PSScriptRoot '../target/qa'
+}
+$profile = (New-Item -ItemType Directory -Path (Join-Path $profiles "executable-$([guid]::NewGuid())") -Force).FullName
 $app = $null
 try {
     $env:WEBVIEW2_USER_DATA_FOLDER = $profile
     # Chromium selects a free local port and records it in this new profile.
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0'
     $app = Start-Process -FilePath $exe -ArgumentList '--tray' -WindowStyle Hidden -PassThru
-    $portFile = Join-Path $profile 'EBWebView/DevToolsActivePort'
-    for ($i = 0; $i -lt 150 -and !$app.HasExited; $i++) {
-        if (Test-Path -LiteralPath $portFile) { break }
+    $port = $null
+    for ($i = 0; $i -lt 300 -and !$app.HasExited; $i++) {
+        $portFile = Get-ChildItem -LiteralPath $profile -Filter DevToolsActivePort -File -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($portFile) {
+            $port = Get-Content -LiteralPath $portFile.FullName -TotalCount 1 -ErrorAction SilentlyContinue
+            if ($port -match '^\d{1,5}$') { break }
+        }
         Start-Sleep -Milliseconds 200
     }
-    if ($app.HasExited -or !(Test-Path -LiteralPath $portFile)) {
-        throw 'Could not open an isolated WebView2 instance.'
+    if ($app.HasExited) { throw "KeyGuard closed before WebView2 started (exit $($app.ExitCode))." }
+    if ($port -notmatch '^\d{1,5}$') {
+        $created = Test-Path -LiteralPath (Join-Path $profile 'EBWebView')
+        $app.Refresh()
+        throw "WebView2 startup timed out. Profile created: $created. Window: $($app.MainWindowTitle)"
     }
-    $port = Get-Content -LiteralPath $portFile -TotalCount 1
-    if ($port -notmatch '^\d{1,5}$') { throw 'Invalid WebView2 port' }
     node "$PSScriptRoot/executable.cjs" $port $Version
     if ($LASTEXITCODE) { throw 'KeyGuard executable smoke test failed' }
 } finally {
