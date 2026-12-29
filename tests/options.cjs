@@ -25,6 +25,7 @@ async function run(){
           case 'protect':window.protectedNow=true;return {active:true,count:0};
           case 'validate_config':
             if(window.rejectEdit)throw Error('invalidRule');
+            if(window.slowEdit)await new Promise(resolve=>{window.finishEdit=resolve;});
             window.lastConfig=args.config;return;
           case 'test_rule':
             window.tests.push(args);
@@ -44,6 +45,34 @@ async function run(){
     await el('#doubleMs').fill('199');
     await click('#saveTiming');
     assert.equal((await data()).games[0].double_ms,undefined);
+    await el('#doubleMs').fill('620');
+    await el('#holdMs').fill('1400');
+    await el('#exception').selectOption('5:9');
+    await click('#addException');
+    assert.match(await el('#timingMessage').innerText(),/白名单已更新.*时长尚未保存/);
+    assert.equal((await data()).games[0].double_ms,undefined);
+    assert.equal(await el('#doubleMs').inputValue(),'620');
+    assert.equal(await el('#holdMs').inputValue(),'1400');
+    await page.evaluate(()=>{window.slowEdit=true;});
+    await el('#doubleMs').fill('500');
+    await click('#saveTiming');
+    await page.waitForFunction(()=>!!window.finishEdit);
+    for(const id of ['doubleMs','holdMs','saveTiming','defaultTiming','addException','exception','exceptionList button']){
+      assert.ok(await el('#'+id).isDisabled(),id);
+    }
+    await page.evaluate(()=>{window.slowEdit=false;window.finishEdit();});
+    await page.waitForFunction(()=>!pending);
+    assert.equal((await data()).games[0].double_ms,500);
+    assert.match(await el('#timingMessage').innerText(),/时长已保存/);
+    await el('#doubleMs').fill('710');
+    await page.evaluate(()=>{window.rejectEdit=true;});
+    await click('#saveTiming');
+    assert.equal((await data()).games[0].double_ms,500);
+    assert.equal(await el('#doubleMs').inputValue(),'710');
+    assert.match(await el('#timingMessage').innerText(),/时长尚未保存/);
+    await page.evaluate(()=>{window.rejectEdit=false;});
+    await click('#exceptionList button');
+    assert.equal(await el('#doubleMs').inputValue(),'710');
     await el('#doubleMs').fill('260');
     await el('#holdMs').fill('1200');
     await click('#saveTiming');
@@ -83,6 +112,15 @@ async function run(){
     await click('#testPanel');
     await click('#rehearse');
     assert.ok(await el('#record').isDisabled());
+    const seconds=await page.evaluate(()=>{
+      const now=Date.now;
+      try{
+        Date.now=()=>now()-3600000;
+        tickRehearsal();
+        return Number($('rehearse').textContent.match(/(\d+)s/)[1]);
+      }finally{Date.now=now;}
+    });
+    assert.ok(seconds>0&&seconds<=30);
     const key=opts=>page.evaluate(options=>document.dispatchEvent(new KeyboardEvent('keydown',{cancelable:true,bubbles:true,...options})),opts);
     await key({keyCode:65});
     await key({keyCode:66,isComposing:true,ctrlKey:true});
@@ -91,14 +129,38 @@ async function run(){
     assert.equal(await key({keyCode:9,altKey:true,shiftKey:true}),true);
     await page.waitForFunction(()=>$('testResult').textContent.includes('白名单'));
     assert.deepEqual(await page.evaluate(()=>tests[0].chord),{mods:5,key:9});
+    const win=(type,keyCode)=>page.evaluate(([type,keyCode])=>{
+      document.dispatchEvent(new KeyboardEvent(type,{keyCode,bubbles:true}));
+    },[type,keyCode]);
+    for(const [a,b] of [[91,92],[92,91]]){
+      await win('keydown',a);
+      await win('keydown',b);
+      await win('keyup',b);
+      await win('keyup',a);
+    }
+    assert.equal(await page.evaluate(()=>tests.length),1);
+    for(const side of [91,92]){
+      await win('keydown',side);
+      await win('keyup',side);
+    }
+    assert.deepEqual(await page.evaluate(()=>tests.slice(1).map(v=>v.chord)),[{mods:0,key:91},{mods:0,key:91}]);
     await page.evaluate(()=>{window.delay=true;});
     await key({keyCode:9,altKey:true});
     await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.finish({main:{key:9,mods:1}});});
     assert.equal(await el('#testResult').innerText(),'');
     assert.ok(await el('#record').isEnabled());
     await click('#rehearse');
+    await key({keyCode:9,altKey:true});
+    await page.evaluate(()=>{rehearsalEnd=0;window.finish({main:{key:9,mods:1}});});
+    await page.waitForFunction(()=>!rehearsalTimer);
+    assert.equal(await el('#testResult').innerText(),'');
+    await click('#rehearse');
     await page.evaluate(()=>{rehearsalEnd=0;tickRehearsal();});
     assert.ok(await el('#record').isEnabled());
+    await click('#rehearse');
+    await page.evaluate(()=>{$('custom').close();$('testPanel').click();});
+    assert.ok(await el('#record').isEnabled());
+    assert.ok(await page.evaluate(()=>!rehearsalTimer));
     await click('#rehearse');
     await page.evaluate(()=>$('custom').close());
     await page.waitForFunction(()=>!rehearsalTimer);
@@ -119,6 +181,25 @@ async function run(){
       return !game.whitelist;
     }));
     assert.deepEqual(errors,[]);
+    // Compare every candidate with the equivalent direct subset check.
+    const sample=await page.evaluate(()=>{
+      const selected=[];
+      for(const mods of [1,2,4]){
+        for(const key of Object.keys(names).map(Number))if(!invalid({key,mods}))selected.push(mods+':'+key);
+      }
+      const start=performance.now();
+      renderInputOptions({selected,flex:selected});
+      const elapsed=performance.now()-start;
+      const expected=new Set();
+      for(const base of selected){
+        const {key,mods}=chord(base);
+        for(let m=mods+1;m<16;m++)if((m&mods)===mods&&!invalid({key,mods:m}))expected.add(m+':'+key);
+      }
+      const options=Array.from($('exception').options,option=>option.value);
+      return {rules:selected.length,options:options.length,elapsed,exact:expected.size===options.length&&options.every(id=>expected.delete(id))};
+    });
+    assert.ok(sample.exact);
+    console.log('Indexed exception choices',sample);
     console.log('Rehearsal, timing limits, exception validation, physical-only mode and game-specific persistence passed.');
   }finally{await browser.close();}
 }

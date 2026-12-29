@@ -143,15 +143,20 @@ pub async fn add_library_root(window: tauri::Window) -> Result<Vec<String>, Stri
     .map_err(|_| "dialogError")?
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathState {
+    Available,
+    Missing,
+    Skipped,
+}
+
 fn local_exe(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
-        && safe_path(path)
-        && path.is_file()
+    inspect_path(path, true) == PathState::Available
 }
 
 #[tauri::command]
-pub async fn check_game_paths(paths: Vec<String>) -> Result<Vec<bool>, String> {
+pub async fn check_game_paths(paths: Vec<String>) -> Result<Vec<PathState>, String> {
     if paths.len() > 512
         || paths
             .iter()
@@ -160,7 +165,10 @@ pub async fn check_game_paths(paths: Vec<String>) -> Result<Vec<bool>, String> {
         return Err("invalidPath".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        paths.iter().map(|p| local_exe(Path::new(p))).collect()
+        paths
+            .iter()
+            .map(|p| inspect_path(Path::new(p), true))
+            .collect()
     })
     .await
     .map_err(|_| "scanError".into())
@@ -301,29 +309,50 @@ fn ordinary(p: &Path) -> bool {
 
 // Never traverse a junction or a UNC path supplied by a launcher manifest.
 fn safe_path(p: &Path) -> bool {
+    inspect_path(p, false) == PathState::Available
+}
+
+// The scanner must never probe a network path or follow a junction. Only
+// positive evidence of a missing local file warrants a repair suggestion.
+fn inspect_path(p: &Path, require_exe: bool) -> PathState {
+    use PathState::{Available, Missing, Skipped};
+    if require_exe && !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+        return Skipped;
+    }
     let mut c = p.components();
     if !matches!(c.next(),Some(Component::Prefix(pre)) if matches!(pre.kind(), Prefix::Disk(_)))
         || c.next() != Some(Component::RootDir)
     {
-        return false;
+        return Skipped;
     }
     let root = [p.as_os_str().as_encoded_bytes()[0] as u16, 58, 92, 0];
     // Local removable, fixed and RAM disks only. Skip mapped network drives.
     if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6) {
-        return false;
+        return Skipped;
     }
     let mut base = PathBuf::from(&p.as_os_str().to_string_lossy()[..3]);
-    c.all(|part| {
+    let mut is_file = false;
+    for part in c {
         let Component::Normal(name) = part else {
-            return false;
+            return Skipped;
         };
         // PathBuf::push would interpret a drive-like component as a new base.
         if name.as_encoded_bytes().contains(&b':') {
-            return false;
+            return Skipped;
         }
         base.push(name);
-        ordinary(&base)
-    })
+        let metadata = match fs::symlink_metadata(&base) {
+            Ok(m) if m.file_attributes() & 0x400 == 0 => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Missing,
+            _ => return Skipped,
+        };
+        is_file = metadata.is_file();
+    }
+    if require_exe && !is_file {
+        Missing
+    } else {
+        Available
+    }
 }
 
 fn read(p: &Path) -> Option<String> {
@@ -678,13 +707,20 @@ fn scan(
             Err(_) => report.unreadable += 1,
         }
     }
-    // Claim explicit launchers before any fallback search, independently of
-    // manifest order. Only the first manifest for a given launcher owns it.
+    collect_games(installs, progress, &mut report);
+    report
+}
+
+fn collect_games(mut installs: Vec<Install>, progress: &Progress, report: &mut Report) {
+    // Platform manifests own their explicit launchers and directory candidates.
+    // A custom root can overlap a Steam installation without hiding its game ID.
+    installs.sort_by_key(|i| i.platform == "Local");
     let mut seen = BTreeSet::new();
     installs.retain(|i| {
-        i.launch
-            .as_ref()
-            .is_none_or(|path| seen.insert(path_key(&path.to_string_lossy())))
+        i.platform == "Local"
+            || i.launch
+                .as_ref()
+                .is_none_or(|path| seen.insert(path_key(&path.to_string_lossy())))
     });
     let mut budget = 150_000;
     let mut searched = BTreeSet::new();
@@ -694,10 +730,13 @@ fn scan(
         }
         let mut paths: Vec<_> = install.launch.into_iter().collect();
         let standalone = install.platform == "Local" && !paths.is_empty();
+        if standalone && !seen.insert(path_key(&paths[0].to_string_lossy())) {
+            continue;
+        }
         if budget == 0 && !standalone {
             report.limited += 1
         } else if !standalone && searched.insert(path_key(&install.base.to_string_lossy())) {
-            let extra = executables(&install.base, &mut budget, progress, &mut report);
+            let extra = executables(&install.base, &mut budget, progress, report);
             paths.extend(
                 extra
                     .into_iter()
@@ -724,7 +763,6 @@ fn scan(
     }
     report.games.sort_by_cached_key(|e| e.name.to_lowercase());
     report.checked = progress.checked.load(Ordering::Relaxed);
-    report
 }
 
 #[tauri::command]
@@ -804,14 +842,50 @@ mod tests {
         assert!(!valid_root(Path::new(r"C:\")));
         assert!(!valid_root(Path::new(r"\\host\share\game")));
         assert!(!local_exe(Path::new(r"\\host\share\game.exe")));
+        assert_eq!(
+            inspect_path(Path::new(r"\\host\share\game.exe"), true),
+            PathState::Skipped
+        );
         assert!(!local_exe(Path::new(r"C:\D:\game.exe")));
         assert!(!local_exe(&root.join("setup.txt")));
         assert!(source("epic", &"a".repeat(128)).is_none());
         assert!(source("steam", "123\n").is_none());
         assert!(local_exe(&file));
+        let states = [
+            inspect_path(&file, true),
+            inspect_path(&child.join("missing.exe"), true),
+            inspect_path(&root.join("setup.txt"), true),
+        ];
+        assert_eq!(
+            serde_json::to_value(states).unwrap(),
+            serde_json::json!(["available", "missing", "skipped"])
+        );
         assert!(!local_exe(&child.join("missing.exe")));
         assert!(!local_exe(&root.join(r"..\another\example.exe")));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn overlapping_local_folder_keeps_platform_id() {
+        let base = env::temp_dir().join(format!("kg-overlap-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("Game.exe"), []).unwrap();
+        let mut report = Report::default();
+        let progress = Progress::default();
+        let mut installs = custom_installs(&base, &progress, &mut report);
+        assert_eq!(installs.len(), 1);
+        installs.push(Install {
+            platform: "Steam",
+            source_id: source("steam", "123"),
+            name: "Demo".to_owned(),
+            base: base.clone(),
+            launch: None,
+        });
+        collect_games(installs, &progress, &mut report);
+        assert_eq!(report.games.len(), 1);
+        assert_eq!(report.games[0].source_id.as_deref(), Some("steam:123"));
+        assert_eq!(report.games[0].paths.len(), 1);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

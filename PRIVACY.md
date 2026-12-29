@@ -16,7 +16,7 @@ Explicit capture accepts a single combination in the foreground window for up to
 
 ### Game discovery and matching
 
-A library scan reads Steam paths and GOG installation entries in the Windows registry, Steam and Epic manifests and file metadata under game folders, including any custom folders you selected. Checking game paths tests the configured executables. Missing or inaccessible paths can trigger a library scan to suggest replacements by game ID, filename or title. Scans do not launch games or upload the library. You choose which games to add and which replacements to apply.
+A library scan reads Steam paths and GOG installation entries in the Windows registry, Steam and Epic manifests and file metadata under game folders, including any custom folders you selected. Checking game paths tests the configured executables. Confirmed missing local files can trigger a library scan to suggest replacements by game ID, filename or title. Network, linked and inaccessible paths are skipped. Path checks may reuse the latest scan in memory for up to 60 seconds. Manual scans always refresh the results. Scans do not launch games or upload the library. You choose which games to add and which replacements to apply.
 
 Game mode checks foreground windows and executable paths. Fullscreen mode checks window geometry and can consult paths for exclusions. The app picker lists visible applications. User-initiated diagnostics inspect the next external foreground window for up to 15 seconds. KeyGuard does not keep an activity log or upload these results.
 
@@ -59,7 +59,7 @@ KeyGuard 在本机探测快捷键占用并立即释放成功注册的组合。�
 
 ### 游戏库、识别与提示
 
-扫描游戏库时，程序读取 Steam 注册表路径、GOG 本机安装记录、Steam 与 Epic 安装清单及游戏目录下的文件信息，范围包括用户添加的自定义目录。「检查游戏路径」会检查已绑定的 EXE，遇到缺失或无法读取的路径时可能触发扫描，按游戏 ID、文件名或游戏名建议替代路径。程序不会启动游戏或上传游戏库。只有确认添加的游戏和选中的修复项才会写入配置。
+扫描游戏库时，程序读取 Steam 注册表路径、GOG 本机安装记录、Steam 与 Epic 安装清单及游戏目录下的文件信息，范围包括用户添加的自定义目录。「检查游戏路径」会检查已绑定的 EXE，只有确认本地文件缺失时才会查找替代项，网络盘、链接和无权读取的路径会跳过。检查路径时可在内存中复用最近 60 秒的扫描结果，手动扫描会刷新。程序不会启动游戏或上传游戏库。只有确认添加的游戏和选中的修复项才会写入配置。
 
 游戏识别、全屏排除及窗口诊断会在本机处理窗口信息和程序路径。诊断在用户点击后等待下一个外部前台窗口，最多 15 秒。程序不保存前台活动日志。托盘或「工具 → 范围」中的单游戏暂停只保存在内存中，解除保护时清除。
 

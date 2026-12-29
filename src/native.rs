@@ -224,9 +224,42 @@ unsafe fn release_hold(p: Press, extended: bool) -> bool {
     }
 }
 
+// Ordinary blocking and the emergency exit still see the same combined input
+// stream as Windows. Only the Allow once switch requires physical Ctrl+Shift
+// and a physical function key. Track left and right modifiers independently.
+#[derive(Default)]
+struct PassModifiers([bool; 4]);
+
+impl PassModifiers {
+    fn from_snapshot(down: &[bool; 256]) -> Self {
+        Self(std::array::from_fn(|i| down[160 + i]))
+    }
+
+    fn take_trigger(
+        &mut self,
+        keyboard: &mut Keyboard,
+        key: u8,
+        up: bool,
+        injected: bool,
+        configured: u8,
+    ) -> bool {
+        if injected {
+            return false;
+        }
+        if (160..=163).contains(&key) {
+            self.0[(key - 160) as usize] = !up;
+        }
+        let [left_shift, right_shift, left_ctrl, right_ctrl] = self.0;
+        !up && (left_ctrl || right_ctrl)
+            && (left_shift || right_shift)
+            && keyboard.trigger(key, configured)
+    }
+}
+
 struct Session {
     pending: Pending,
     keyboard: Keyboard,
+    pass_modifiers: PassModifiers,
     controls: Arc<Controls>,
 }
 thread_local! {
@@ -270,7 +303,10 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     .as_deref()
                     .and_then(Option::as_ref)
                     .filter(|b| s.controls.remaining() == 0 && b.applies(Focus::current));
-                if active.is_some() && !up && s.keyboard.trigger(key, pass_trigger()) {
+                let trigger = if active.is_some() { pass_trigger() } else { 0 };
+                if s.pass_modifiers
+                    .take_trigger(&mut s.keyboard, key, up, injected, trigger)
+                {
                     s.controls.arm(s.controls.once_remaining() == 0, None);
                     return true;
                 }
@@ -372,6 +408,7 @@ impl Worker {
                 PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
                 let held = std::array::from_fn(|i| GetAsyncKeyState(i as i32) < 0);
                 SESSION.set(Some(Session {
+                    pass_modifiers: PassModifiers::from_snapshot(&held),
                     keyboard: Keyboard::new(held),
                     pending: Pending::default(),
                     controls: shared,
@@ -421,6 +458,54 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_physical_pass_hotkeys_can_toggle_allow_once() {
+        // Exercise the hook's decision without installing a hook or sending input.
+        for key in [120, 121] {
+            let rules = keys::compile(&[Chord { mods: 6, key }]).unwrap();
+            for injected in 0..8 {
+                let mut modifiers = PassModifiers::default();
+                let mut keyboard = Keyboard::new([false; 256]);
+                for (bit, vk) in [(1, 163), (2, 160), (4, key)] {
+                    let trigger =
+                        modifiers.take_trigger(&mut keyboard, vk, false, injected & bit != 0, key);
+                    assert_eq!(trigger, vk == key && injected == 0);
+                    if !trigger {
+                        let expected = if vk == key {
+                            Action::Block
+                        } else {
+                            Action::Pass
+                        };
+                        assert_eq!(keyboard.event(&rules, vk, false), expected);
+                    }
+                }
+                // Both a suppressed trigger and a normal blocked press must
+                // still suppress repeats and the matching key release.
+                for up in [false, true] {
+                    assert!(!modifiers.take_trigger(&mut keyboard, key, up, false, key));
+                    assert_eq!(keyboard.event(&rules, key, up), Action::Repeat);
+                }
+                assert!(!modifiers.take_trigger(&mut keyboard, 122, false, false, key));
+                assert_eq!(keyboard.event(&rules, 122, false), Action::Stop);
+            }
+        }
+    }
+
+    #[test]
+    fn pass_modifiers_support_both_sides_and_initial_key_state() {
+        let mut held = [false; 256];
+        held[160..=163].fill(true);
+        let mut modifiers = PassModifiers::from_snapshot(&held);
+        let mut keyboard = Keyboard::new(held);
+        for key in [160, 163] {
+            assert!(!modifiers.take_trigger(&mut keyboard, key, true, false, 0));
+            keyboard.event(&keys::EMPTY, key, true);
+        }
+        assert!(!modifiers.take_trigger(&mut keyboard, 120, false, false, 0));
+        assert!(!modifiers.take_trigger(&mut keyboard, 120, false, true, 120));
+        assert!(modifiers.take_trigger(&mut keyboard, 120, false, false, 120));
+    }
+
     #[test]
     fn real_hotkey_is_detected_and_released() {
         let c = Chord { mods: 7, key: 135 };

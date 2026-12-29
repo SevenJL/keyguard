@@ -9,6 +9,8 @@
 #rehearsalHelp{line-height:1.45;font-size:12px}
 #timingMessage:empty{display:none}
 #timingMessage{color:var(--green)}
+#timingMessage.warning{color:#914c00}
+.dark #timingMessage.warning{color:#ffca85}
 #exceptionList{max-height:22vh;overflow:auto;scrollbar-width:thin}
 #exceptionList .exceptionRow{border-top:1px solid var(--line);padding:5px 0;margin:0}
 #testResult{overflow-wrap:anywhere}

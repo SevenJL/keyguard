@@ -46,6 +46,9 @@ for(let n=0;n<10;n++){
 let checking=false, pinned=null, scanSequence=0;
 const scans=[];
 function errorText(e){
+  if(e==='duplicateSource')return local('多款游戏使用同一来源 ID。','Several games use the same source ID.','複数のゲームが同じ出所 ID を使用しています。');
+  if(e==='backupTooLarge')return backupTooLarge();
+  if(e==='backupFileTooLarge')return local('文件超过 1 MiB，无法导入。','The file exceeds the 1 MiB import limit.','ファイルが 1 MiB を超えています。');
   const messages={invalidPath:'请选择完整的 EXE 路径',duplicatePath:'该程序已经加入',invalidGame:'请检查名称和绑定路径',
     invalidRule:'按键无效',emptyRules:'请至少选择一项规则',scanError:'扫描失败',hookError:'无法开启保护',stopError:'无法解除保护，请退出程序',
     dialogError:'无法打开文件选择器',badMode:'配置模式冲突',longStartup:'登录启动路径过长',
@@ -98,25 +101,30 @@ function previewTemplate(){
   $('copySummary').textContent=src.selected.length+' '+tr('快捷键')+' · '+($('batch').checked?tr('所有游戏'):currentName());
   $('merge').disabled=$('replace').disabled=!current()||!src.selected.length;
 }
-function planCopy(merge){
+function planCopy(merge,refresh=false){
   const src=sources[Number($('template').value)];
   const batch=$('batch').checked;
   const items=batch?config.games:[current()];
   const diff=[];
-  proposal=items.map((g,i)=>{
+  const changes=items.map((g,i)=>{
     const next=merge?[...new Set([...g.selected,...src.selected])]:[...src.selected];
     const flex=merge?[...new Set([...g.flex,...src.flex])]:[...src.flex];
-    const changes=[...new Set([...next,...g.selected])].flatMap(id=>{
-      const flag=!next.includes(id)?'− ':!g.selected.includes(id)?'+ ':flex.includes(id)!==g.flex.includes(id)?'↔ ':'';
-      return flag?[flag+keysOf(id).join('+')+(flex.includes(id)?' ('+tr('包含匹配')+')':'')]:[];
-    });
-    for(const id of g.whitelist??[]){
-      if(!validException({selected:next,flex},id))changes.push('− '+exceptLabel()+' · '+profileChord(id));
+    const result={...g,selected:next,flex};
+    pruneModes(result);
+    const rows=profileDiff(g,result,true);
+    if(g.double?.length&&g.double.length!==result.double?.length){
+      rows.push(profileFields.double+' · '+(g.double_ms??400)+' ms · '+tr('未变化'));
     }
-    diff.push((g.name||tr('全局'))+' · '+(changes.join(', ')||tr('未变化')));
+    if(g.hold?.length&&g.hold.length!==result.hold?.length){
+      rows.push(profileFields.hold+' · '+(g.hold_ms??800)+' ms · '+tr('未变化'));
+    }
+    diff.push((g.name||tr('全局'))+' · '+(rows.join(', ')||tr('未变化')));
     return {index:batch?i:config.automatic?editing:-1,selected:next,flex};
   });
+  proposal={changes,merge,base:config};
+  if(refresh)$('kitMsg').textContent=local('配置已更新，已重新生成预览。请核对后再确认。','Profiles changed. Review the updated preview before confirming.','設定が変更されました。更新した内容を確認してください。');
   $('copyDiff').textContent=diff.join('\n');
+  $('copyDiff').scrollTop=0;
   $('copyReview').hidden=false;
   $('confirmCopy').scrollIntoView({block:'nearest'});
 }
@@ -126,9 +134,11 @@ $('replace').onclick=()=>planCopy(false);
 $('cancelCopy').onclick=cancelProposal;
 $('confirmCopy').onclick=async()=>{
   if(!proposal||pending)return;
-  // Scope edits made while previewing a template must survive confirmation.
+  // Never commit an old preview, even if a pending edit completed between
+  // returning to this pane and pressing Confirm.
+  if(proposal.base!==config)return planCopy(proposal.merge,true);
   const next=structuredClone(config);
-  for(const {index,selected,flex} of proposal){
+  for(const {index,selected,flex} of proposal.changes){
     pruneModes(Object.assign(index<0?next:next.games[index],{selected,flex}));
   }
   if(await commit(next,editing)){
@@ -171,6 +181,7 @@ for(const b of $('kitNav').children)b.onclick=()=>{
   }
   $('kitMsg').textContent='';
   if(b.dataset.pane==='rulesPane')renderRules();
+  if(b.dataset.pane==='profiles'&&proposal&&proposal.base!==config)planCopy(proposal.merge,true);
 };
 $('studio').onclick=()=>{
   resetDiscovery();
@@ -186,35 +197,64 @@ $('studio').onclick=()=>{
 };
 
 let inspection=0, detected=null;
+const resumeInspected=document.createElement('button');
+resumeInspected.id='resumeInspected';
+resumeInspected.hidden=true;
+resumeInspected.textContent=local('恢复此游戏','Resume this game','このゲームを再開');
+$('why').after(resumeInspected);
+function canResumeInspected(game){
+  return active&&config.automatic&&game&&!game.disabled&&game.selected.length>0&&suspendedGames.has(game.name);
+}
+function showDiagnosis({path,full}){
+  const game=path&&config.games.find(g=>g.paths.some(p=>pathKey(p)===pathKey(path)));
+  const excluded=path&&config.exclude.some(p=>pathKey(p)===pathKey(path));
+  const reason=!path?tr('无法读取程序路径'):config.automatic?
+    !game?tr('未绑定，请核对游戏主程序'):game.disabled?tr('配置未启用'):!game.selected.length?tr('没有选择规则'):
+    config.games_full&&!full?tr('需要全屏'):tr('匹配配置')+' · '+game.name:
+    config.fullscreen?excluded?tr('已排除'):full?tr('匹配全屏'):tr('需要全屏'):tr('全局');
+  const suspended=canResumeInspected(game);
+  const session=suspended?local('本轮暂停','Paused this session','今回のみ一時停止')+' · '+game.name:'';
+  $('why').textContent=[path,full?tr('全屏'):tr('窗口模式'),reason,active?(paused?tr('已暂停'):''):tr('未开启'),session].filter(Boolean).join('\n');
+  $('attach').hidden=!path||!!game||!config.automatic||!current();
+  resumeInspected.hidden=!suspended;
+}
+resumeInspected.onclick=async()=>{
+  if(pending||!detected||!active||!config.automatic)return;
+  const game=config.games.find(g=>g.paths.some(p=>pathKey(p)===pathKey(detected.path)));
+  if(!canResumeInspected(game))return showDiagnosis(detected);
+  const run=inspection;
+  pending=resumeInspected.disabled=true;
+  revision++;
+  renderStatus();
+  try{
+    sync(await invoke('suspend_game',{name:game.name,paused:false}));
+    if(run===inspection)showDiagnosis(detected);
+  }catch(error){if(run===inspection)$('kitMsg').textContent=errorText(error);}
+  finally{pending=resumeInspected.disabled=false;renderStatus();}
+};
 $('kit').onclose=()=>{
   if($('inspect').disabled)invoke('cancel_diagnosis').catch(()=>{});
   inspection++;detected=null;
-  $('why').textContent='';$('attach').hidden=true;
+  $('why').textContent='';$('attach').hidden=resumeInspected.hidden=true;
   $('inspect').disabled=false;
 };
 $('inspect').onclick=async()=>{
   const run=++inspection;
+  detected=null;
   $('inspect').disabled=true;
-  $('attach').hidden=true;
+  $('attach').hidden=resumeInspected.hidden=true;
   $('why').textContent=tr('等待切换窗口…');
   try{
-    const {path,full}=await invoke('diagnose');
+    const result=await invoke('diagnose');
     if(run!==inspection)return;
-    detected=path;
-    const game=path&&config.games.find(g=>g.paths.some(p=>pathKey(p)===pathKey(path)));
-    const excluded=path&&config.exclude.some(p=>pathKey(p)===pathKey(path));
-    const reason=!path?tr('无法读取程序路径'):config.automatic?
-      !game?tr('未绑定，请核对游戏主程序'):game.disabled?tr('配置未启用'):!game.selected.length?tr('没有选择规则'):
-      config.games_full&&!full?tr('需要全屏'):tr('匹配配置')+' · '+game.name:
-      config.fullscreen?excluded?tr('已排除'):full?tr('匹配全屏'):tr('需要全屏'):tr('全局');
-    $('why').textContent=[path,full?tr('全屏'):tr('窗口模式'),reason,active?(paused?tr('已暂停'):''):tr('未开启')].filter(Boolean).join('\n');
-    $('attach').hidden=!path||!!game||!config.automatic||!current();
+    detected=result;
+    showDiagnosis(result);
   }catch{if(run===inspection)$('why').textContent=tr('未检测到其他窗口');}
   finally{if(run===inspection)$('inspect').disabled=false;}
 };
 $('attach').onclick=()=>{
   if(!detected||!config.automatic)return;
-  const path=detected;
+  const path=detected.path;
   $('kit').close();
   openGame(editing);bindPath(path);
 };

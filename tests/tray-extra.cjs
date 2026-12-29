@@ -21,6 +21,7 @@ async function run(){
           case 'version':return '0.6.0';
           case 'scan':return {checked:1,unknown:0,busy:[]};
           case 'startup':return 'off';
+          case 'diagnose':return {path:games[0].paths[0],full:true};
           case 'status':return window.mock;
           case 'game_tips':window.tipsEnabled=a.enabled;return;
           case 'suspend_game':
@@ -54,8 +55,28 @@ async function run(){
     await page.evaluate(()=>Object.assign(mock,{game:'B',suspended_game:null}));
     await page.waitForFunction(()=>document.querySelector('#summary').textContent.includes('B'));
     assert.equal(await el('state').textContent(),'保护中');
+    await page.locator('[data-pane=health]').click();
+    await el('inspect').click();
+    assert.match(await el('why').textContent(),/本轮暂停/);
+    assert.ok(await el('resumeInspected').isVisible());
+    // A retained pause is only actionable while the profile has active rules.
+    for(const [patch,reason] of [[{disabled:true},'配置未启用'],[{selected:[]},'没有选择规则']]){
+      await page.evaluate(patch=>{
+        window.originalProfile=config.games[0];
+        config.games[0]={...originalProfile,...patch};
+      },patch);
+      await el('inspect').click();
+      assert.ok((await el('why').textContent()).includes(reason));
+      assert.ok(await el('resumeInspected').isHidden());
+      await page.evaluate(()=>{config.games[0]=originalProfile;});
+    }
+    await el('inspect').click();
+    assert.ok(await el('resumeInspected').isVisible());
     await page.evaluate(()=>{mock.suspended=[];});
     await page.waitForFunction(()=>!document.querySelector('#profile').textContent.includes('⏳'));
+    assert.doesNotMatch(await el('why').textContent(),/本轮暂停/);
+    assert.ok(await el('resumeInspected').isHidden());
+    await page.locator('[data-pane=scopePane]').click();
     await el('toggleGamePause').click();
     await el('toggleGamePause').click();
     assert.equal(await el('state').textContent(),'保护中');

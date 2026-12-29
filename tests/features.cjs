@@ -25,6 +25,7 @@ async function run(){
           case 'export_config':window.exported=JSON.parse(a.data);return true;
           case 'cancel_discovery':window.cancelled=a.request;return;
           case 'discovery_progress':return 111;
+          case 'check_game_paths':return a.paths.map(()=>'available');
           case 'discover_games':
             if(window.slow)return new Promise(resolve=>{window.finishScan=resolve;window.job=a.request;});
             return {checked:235,invalid:1,limited:2,unreadable:3,games:[

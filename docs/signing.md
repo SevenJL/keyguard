@@ -4,7 +4,7 @@
 
 ## 首次启用
 
-v0.4.1、v0.5.0、v0.5.1 和 v0.6.0 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。其他正式标签仍按以下流程执行，签名失败不会自动改用自签名。
+v0.4.1、v0.5.0、v0.5.1、v0.6.0 和 v0.6.2 均为手动发布，使用维护者的临时自签名证书。对应标签保留构建与测试，跳过 SignPath 和自动发布。自 v0.6.2 起，本地签名例外通过单个仓库变量指定。其他正式标签默认走 SignPath，签名失败不会自动改用自签名。
 
 1. 在 [SignPath Foundation](https://signpath.org/apply) 申请开源项目支持。每位维护者均须在 GitHub 和 SignPath 启用多因素认证。项目获批后，按 [GitHub 集成说明](https://docs.signpath.io/trusted-build-systems/github) 在组织中添加 GitHub.com 可信构建系统，绑定 `SevenJL/keyguard`。如需审计日志验证，仅对该仓库授权官方 GitHub App。
 2. 在 SignPath 项目中创建或核对生产签名策略。使用 Foundation 提供的生产证书，每次签名需由 [SevenJL](https://github.com/SevenJL) 人工批准。限制构建来源为本项目的 GitHub 托管运行器和受信任发布标签。CI 凭据只分配提交权限。
@@ -23,9 +23,24 @@ v0.4.1、v0.5.0、v0.5.1 和 v0.6.0 均为手动发布，使用维护者的临�
 
 ## 配置预检
 
-在包含 v0.6.0 工作流的受信任引用上打开 Actions → Windows CI → Run workflow，勾选 **Check SignPath configuration only**。仅运行预检，不编译、不向 SignPath 发送请求、不创建 Release。所选引用仍需符合 `signpath` 环境的部署限制。如果环境只允许标签，请使用已包含这份工作流的允许标签，无需放宽环境权限。
+在包含当前工作流的受信任引用上打开 Actions → Windows CI → Run workflow，勾选 **Check SignPath configuration only**。仅运行预检，不编译、不向 SignPath 发送请求、不创建 Release。所选引用仍需符合 `signpath` 环境的部署限制。如果环境只允许标签，请使用已包含这份工作流的允许标签，无需放宽环境权限。
 
-预检只确认四个变量已填写、令牌存在。输出缺失的名称，不显示值，不能验证凭据权限、基金会审批结果或证书有效性。除上述手动发布的版本外，推送正式标签时也会执行此项检查，构建和预检都通过后才会进入签名任务。
+预检只确认四个变量已填写、令牌存在。输出缺失的名称，不显示值，不能验证凭据权限、基金会审批结果或证书有效性。除明确选择本地签名的标签外，推送正式标签时也会执行此项检查，构建和预检都通过后才会进入签名任务。
+
+## 选择本地签名的单个标签
+
+若要使用维护者的本地自签名证书，在推送前完成以下设置。
+
+1. 在 GitHub 仓库的 Actions Variables 中将 `KEYGUARD_LOCAL_SIGNING_TAG` 设为一个完整标签，例如 `v0.6.2`。不要使用通配符。这个设置不会自动创建标签，也不会签名。
+2. 将 `local-signing` 环境的可部署引用限制为受信任的正式标签。如需人工审批，在此环境中指定审核者。它不需要任何签名凭据。工作流会记录所选标签和提交，跳过 SignPath 及自动发布。
+3. 等待 Windows 测试和本地签名确认任务通过。核对标签的实际提交，用本机密钥签署同一提交的已测试 EXE。核对签名证书指纹、时间戳、版本及代码内容，再运行下列命令检查已签名的应用。
+
+```powershell
+.\tests\executable.ps1 -Executable .\dist\KeyGuard-windows-x64.exe -Version 0.6.2
+Get-FileHash .\dist\KeyGuard-windows-x64.exe -Algorithm SHA256
+```
+
+4. 手动发布时说明自签名的限制，附上 EXE 和 `SHA256SUMS.txt`。发布后清除 `KEYGUARD_LOCAL_SIGNING_TAG`。禁止在自动流程中将未签名文件或自签名文件作为基金会签名产物发布。
 
 ## 每次发布
 
@@ -33,7 +48,7 @@ v0.4.1、v0.5.0、v0.5.1 和 v0.6.0 均为手动发布，使用维护者的临�
 
 1. GitHub Actions 完成 Rust 和 Edge 测试，验证资源元数据并上传唯一的 EXE。签名请求引用本次构建的制品 ID。
 2. 在 SignPath 核对仓库、工作流、提交、标签、产品名及版本。确认变更经过审查后再批准，工作流最多等待 4 小时。
-3. Windows 验证受信任的内嵌签名、SignPath Foundation 发布者、时间戳和版本，再用 Windows SDK SignTool 复核并计算最终文件的 SHA-256。发布任务只读取已验签制品，重新核对哈希和标签提交。只有该任务可以写入 Release。
+3. Windows 验证受信任的内嵌签名、SignPath Foundation 发布者、时间戳和版本，再用 Windows SDK SignTool 复核并计算最终文件的 SHA-256。单独的只读任务在隔离环境运行签名版 EXE，检查启动和配置恢复。发布任务只读取通过检查的制品，重新核对哈希和标签提交。只有该任务可以写入 Release。
 4. 从发布页下载 EXE 和 SHA256SUMS.txt，按[签名政策](../CODE_SIGNING.md)复验。确认最新版下载地址仍然可用。
 
 若缺少配置、请求遭拒、等待超时或验签失败，流程会停止，旧正式版继续可用。先在 SignPath 检查并取消仍待处理的旧请求，查明失败原因。修好配置后可在同一标签的 Actions 运行中重新运行失败任务，重新核对请求 ID。代码有变更时使用新提交及新标签。不要移动已发布标签或覆盖旧附件。

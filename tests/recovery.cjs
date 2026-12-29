@@ -39,6 +39,7 @@ async function run(){
             if(args.config.games.some(g=>g.paths.includes('\\\\bad.exe')))throw 'invalidPath';
             return;
           case 'status':return state;
+          case 'export_config':state.exported=new TextEncoder().encode(args.data).length;return true;
           case 'scan':return {checked:1,unknown:0,busy:[]};
           case 'language':case 'pass_key':return;
           case 'version':return '0.4.1';
@@ -98,6 +99,12 @@ async function run(){
     await click('#autoGames');
     const stable=await snapshot();
     assert.ok(stable[2]);
+    // An identical backup has no side effects, including startup authorization.
+    await page.evaluate(()=>stageBackup(fullBackup(structuredClone(config))));
+    await click('#applyImport');
+    assert.deepEqual(await snapshot(),stable);
+    await click('#settings');
+    assert.ok(await el('#autoGames').isChecked());
     for(const key of [undo,main]){
       await click('#undo');await set({fail:key});await click('#applyImport');
       await text('#optionsMsg','保存失败');
@@ -132,6 +139,83 @@ async function run(){
     assert.deepEqual(JSON.parse(await read(main)).selected,['0:20']);
     assert.equal(await read(damaged),'{malformed');
     assert.equal(await page.evaluate(()=>mock.starts),0);
+
+    // Legacy source collisions are recoverable without dropping a game.
+    const legacy={...previous,games:[
+      {name:'Old',selected:['0:20'],paths:['C:\\Old.exe'],source_id:'steam:22'},
+      {name:'Alt',selected:['1:9'],paths:['D:\\Alt.exe'],source_id:'steam:22'}
+    ]};
+    await page.evaluate(({main,legacy})=>localStorage.setItem(main,JSON.stringify(legacy)),{main,legacy});
+    await page.reload();await text('#powerBtn','恢复配置');await click('#powerBtn');
+    await text('#optionsMsg','同一来源 ID');
+    await click('#salvage');
+    await el('#importDetail select').selectOption('1');
+    await click('#sourceResolution');
+    await text('#importDetail','D:\\Alt.exe');
+    assert.deepEqual(JSON.parse(await read(main)),legacy);
+    await click('#applyImport');
+    assert.deepEqual(JSON.parse(await read(damaged)),legacy);
+    const recovered=JSON.parse(await read(main));
+    assert.deepEqual(recovered.games.map(g=>g.source_id),[undefined,'steam:22']);
+    assert.deepEqual(recovered.games.map(g=>g.selected),legacy.games.map(g=>g.selected));
+
+    // Omitted default fields push the canonical UTF-8 export over 1 MiB.
+    const limit=1024*1024;
+    const large={format:'keyguard-2',config:{...previous,games:Array.from({length:36},(_,i)=>({
+      name:'Game '+i,selected:['1:9'],paths:['C:\\'+'资料\\'.repeat(3600)+i+'.exe']
+    }))}};
+    const left=limit-1-Buffer.byteLength(JSON.stringify(large));
+    large.config.games[0].paths[0]=large.config.games[0].paths[0].replace('0.exe','x\\'.repeat(Math.floor(left/3))+'x'.repeat(left%3)+'0.exe');
+    assert.equal(Buffer.byteLength(JSON.stringify(large)),limit-1);
+    await click('#settings');
+    await upload(large);
+    await text('#optionsMsg','1 MiB');
+    assert.ok(await el('#applyImport').isHidden());
+    await el('#restoreScope').selectOption('1');
+    await el('#applyImport').waitFor();
+    assert.equal(await page.evaluate(()=>staged.c.games.at(-1).name),'Game 1');
+    await el('#restoreScope').selectOption('all');
+    assert.ok(await el('#applyImport').isHidden());
+    await click('#cancelImport');
+    // Source resolution precedes the size gate. It cannot bypass it, yet a
+    // single game can still be extracted from a large normalized backup.
+    const colliding=structuredClone(large);
+    colliding.config.games[0].paths[0]=colliding.config.games[0].paths[0].replace('资料\\'.repeat(12),'');
+    for(const g of colliding.config.games.slice(0,2))g.source_id='steam:666';
+    await upload(colliding);
+    await el('#importDetail select').selectOption('1');
+    await click('#sourceResolution');
+    await text('#optionsMsg','1 MiB');
+    assert.ok(await el('#applyImport').isHidden());
+    await el('#restoreScope').selectOption('1');
+    await el('#applyImport').waitFor();
+    assert.equal(await page.evaluate(()=>staged.c.games.at(-1).source_id),'steam:666');
+    await click('#cancelImport');
+    await upload({...large,padding:'xx'});
+    await text('#optionsMsg','文件超过 1 MiB');
+    assert.ok(await el('#restoreLabel').isHidden());
+    assert.ok(await el('#applyImport').isHidden());
+    assert.deepEqual(JSON.parse(await read(main)),recovered);
+    await page.evaluate(({main,large})=>localStorage.setItem(main,JSON.stringify(large.config)),{main,large});
+    await page.reload();await text('#powerBtn','开启保护');
+    await click('#settings');await click('#export');
+    await text('#optionsMsg','1 MiB');
+    assert.equal(await page.evaluate(()=>mock.exported),undefined);
+    await click('#options .dismiss');
+    assert.deepEqual(await page.evaluate(async()=>{
+      const small=structuredClone(config);
+      small.games[0].name='A';
+      const shrink=await commit(small,0);
+      const stillLarge=fullBackupSize(encodeProfile(config))>backupLimit;
+      const big=structuredClone(config);
+      big.games[0].name='Larger';
+      const grow=await commit(big,0);
+      return [shrink,stillLarge,grow,config.games[0].name];
+    }),[true,true,false,'A']);
+    assert.equal(await page.evaluate(()=>commit({...config,games:config.games.slice(1)},0)),true);
+    await click('#settings');await click('#export');
+    await text('#optionsMsg','配置已导出');
+    assert.ok(await page.evaluate(()=>mock.exported<=backupLimit));
     assert.deepEqual(errors,[]);
     console.log('Recovery passed: isolation, original copy, undo, quota, startup retry and live edit rollback.');
   }finally{await browser.close();}

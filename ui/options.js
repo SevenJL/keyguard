@@ -27,27 +27,43 @@ $('physicalOnly').onchange=async()=>{
   reportOption($('toast').textContent===historyWarning()&&!$('toast').hidden?historyWarning():local('已保存','Saved','保存しました'));
 };
 
+// Editing an exception or a rule mode commits a fresh profile object. Keep the
+// current timing fields until the saved values, editor or dialog changes.
+let timingSource=null,ruleControlsDisabled=false;
+function showTimingMessage(message='',failed=false){
+  const dirty=timingSource&&($('doubleMs').value!==String(timingSource.tap)||$('holdMs').value!==String(timingSource.hold));
+  $('timingMessage').classList.toggle('warning',Boolean(dirty||failed));
+  $('timingMessage').textContent=[message,dirty&&local('时长尚未保存','Timing changes not saved','時間の変更は未保存です')].filter(Boolean).join(' · ');
+}
+for(const id of ['doubleMs','holdMs'])$(id).oninput=()=>showTimingMessage();
+$('kit').addEventListener('close',()=>{if(!$('kit').open)timingSource=null;});
+
+function syncRuleControls(force=false){
+  const disabled=!current()||pending;
+  if(!force&&ruleControlsDisabled===disabled)return;
+  ruleControlsDisabled=disabled;
+  for(const id of ['doubleMs','holdMs','saveTiming','defaultTiming'])$(id).disabled=disabled;
+  $('addException').disabled=$('exception').disabled=disabled||!$('exception').value;
+  for(const button of $('exceptionList').querySelectorAll('button'))button.disabled=disabled;
+  $('ruleModes').inert=disabled;
+}
 function renderInputOptions(item){
   const tap=item.double_ms??400,hold=item.hold_ms??800;
   $('timingSummary').textContent=local('短按并松开后 '+tap+' ms 内再按。','Tap again within '+tap+' ms of release. ', '短く押して離し、'+tap+' ms 以内に再度押します。')+
     (config.no_replay?holdDisabled():local('保持修饰键，长按 '+hold+' ms 后松开主键放行一次。','Keep modifiers held and release the main key after '+hold+' ms to pass once.','修飾キーを維持して '+hold+' ms 後に主キーを離すと一度許可します。'));
-  $('doubleMs').value=tap;
-  $('holdMs').value=hold;
-  $('timingMessage').textContent='';
-  for(const id of ['doubleMs','holdMs','saveTiming','defaultTiming'])$(id).disabled=!current()||pending;
-  const exceptions=item.whitelist??[],available=new Set();
-  const trigger='6:'+$('passKey').value;
-  for(const base of item.flex){
-    const {key,mods}=chord(base);
-    for(let mask=mods+1;mask<=15;mask++){
-      const id=mask+':'+key;
-      if((mask&mods)===mods&&!exceptions.includes(id)&&id!==trigger&&validException(item,id))available.add(id);
-    }
+  if(!timingSource||timingSource.name!==item.name||timingSource.tap!==tap||timingSource.hold!==hold){
+    timingSource={name:item.name,tap,hold};
+    $('doubleMs').value=tap;
+    $('holdMs').value=hold;
   }
+  showTimingMessage();
+  const exceptions=item.whitelist??[],available=exceptionIndex(item);
+  const trigger='6:'+$('passKey').value;
+  available.delete(trigger);
+  for(const id of exceptions)available.delete(id);
   const select=$('exception');
   select.replaceChildren(...Array.from(available,id=>new Option(keysOf(id).join(' + '),id)));
-  if(!available.size)select.add(new Option(local('暂无可用包含组合','No eligible inclusive rules','利用可能な組み合わせなし')));
-  $('addException').disabled=select.disabled=!available.size||pending;
+  if(!available.size)select.add(new Option(local('暂无可用包含组合','No eligible inclusive rules','利用可能な組み合わせなし'),''));
   $('exceptionList').replaceChildren(...exceptions.map(id=>{
     const row=document.createElement('div'),remove=document.createElement('button');
     row.className='exceptionRow';
@@ -56,20 +72,23 @@ function renderInputOptions(item){
     row.append(keysOf(id).join(' + ')+(id===trigger?' · '+triggerNotice():''),remove);
     return row;
   }));
+  syncRuleControls(true);
 }
-async function saveInputOptions(change){
+async function saveInputOptions(change,saveTiming=true){
   if(!current()||pending)return;
   const next=structuredClone(config);
   change(current(next));
   const ok=await commit(next,editing);
+  if(ok&&saveTiming)timingSource=null;
   renderRules();
-  $('timingMessage').textContent=ok?local('已保存','Saved','保存しました'):$('toast').textContent;
+  const saved=saveTiming?local('时长已保存','Timing saved','時間を保存しました'):local('白名单已更新','Exceptions updated','例外を更新しました');
+  showTimingMessage(ok?saved:$('toast').textContent||tr('保存失败，请重试'),!ok);
 }
 function changeException(id,add){
   return saveInputOptions(item=>{
     item.whitelist=add?[...item.whitelist??[],id]:item.whitelist.filter(v=>v!==id);
     pruneModes(item);
-  });
+  },false);
 }
 $('addException').onclick=()=>changeException($('exception').value,true);
 $('defaultTiming').onclick=()=>saveInputOptions(item=>{delete item.double_ms;delete item.hold_ms;});
@@ -82,8 +101,10 @@ $('saveTiming').onclick=()=>{
 };
 
 // This foreground-only rehearsal does not install a hook or consume events.
-let rehearsalTimer, rehearsalEnd, winAlone=false;
+let rehearsalTimer, rehearsalTimeout, rehearsalEnd, winAlone=false;
+const heldWinKeys=new Set();
 function syncInputOptions(){
+  syncRuleControls();
   $('physicalOnly').checked=!!config.no_replay;
   $('physicalOnly').disabled=!ready||pending||needsRecovery;
   const unavailable=active||pending||recording||needsRecovery||!ready;
@@ -96,14 +117,16 @@ function syncInputOptions(){
 function endRehearsal(){
   if(!rehearsalTimer)return;
   clearInterval(rehearsalTimer);
+  clearTimeout(rehearsalTimeout);
   rehearsalTimer=null;
+  heldWinKeys.clear();
   winAlone=false;
   testSerial++;
   $('record').disabled=false;
   captureUI(false);
 }
 function tickRehearsal(){
-  const seconds=Math.ceil((rehearsalEnd-Date.now())/1000);
+  const seconds=Math.ceil((rehearsalEnd-performance.now())/1000);
   if(seconds<=0)return endRehearsal();
   $('rehearse').textContent=local('停止','Stop','停止')+' · '+seconds+'s';
 }
@@ -113,18 +136,26 @@ $('rehearse').onclick=()=>{
   testSerial++;
   for(const el of [...$('mods').children,$('key'),$('save'),$('record'),$('tryRule')])el.disabled=true;
   $('recordNote').textContent=$('testResult').textContent='';
-  rehearsalEnd=Date.now()+30000;
+  rehearsalEnd=performance.now()+30000;
+  rehearsalTimeout=setTimeout(endRehearsal,30000);
   rehearsalTimer=setInterval(tickRehearsal,250);
   tickRehearsal();
 };
 function rehearseKey(event){
-  if(!rehearsalTimer||event.repeat||event.isComposing)return;
-  if(Date.now()>=rehearsalEnd||!$('custom').open||!document.hasFocus())return endRehearsal();
+  if(!rehearsalTimer)return;
+  if(performance.now()>=rehearsalEnd||!$('custom').open||!document.hasFocus())return endRehearsal();
+  if(event.repeat||event.isComposing)return;
   const key=event.keyCode;
   if(key===27&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.metaKey)return endRehearsal();
   if(key===91||key===92){
-    if(event.type==='keydown')winAlone=!(event.altKey||event.ctrlKey||event.shiftKey);
-    else if(winAlone){winAlone=false;testCombination({mods:0,key:91},true);}
+    const side=key===92||event.code==='MetaRight'?92:91;
+    if(event.type==='keydown'){
+      winAlone=!heldWinKeys.size&&!(event.altKey||event.ctrlKey||event.shiftKey);
+      heldWinKeys.add(side);
+    }else if(heldWinKeys.delete(side)&&!heldWinKeys.size&&winAlone){
+      winAlone=false;
+      testCombination({mods:0,key:91},true);
+    }
     return;
   }
   if(event.type!=='keydown')return;
@@ -134,4 +165,3 @@ function rehearseKey(event){
 }
 for(const type of ['keydown','keyup'])document.addEventListener(type,rehearseKey);
 window.addEventListener('blur',endRehearsal);
-$('custom').addEventListener('close',endRehearsal);

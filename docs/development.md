@@ -43,6 +43,8 @@ cargo run --locked
 
 `Worker` 在专用线程安装 [WH_KEYBOARD_LL 钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc)。回调尝试读取当前规则，对已经拦截的按键同时处理长按和松开事件。长按重复不重复计数。更新规则期间若暂时获取不到读锁，会用空规则处理该次事件，避免等待界面线程。
 
+**本轮暂停**。保护期间允许单配置原位编辑、追加和删除。重命名时沿用当前槽位，增删时按保留的配置名核对，完整导入只允许在停止状态执行。托盘菜单结构变更时更新菜单版本，单独暂停或恢复时仅改对应标签，调整时长不会重建菜单。若新增拖动排序或运行中整份导入，需要同时调整身份映射。
+
 **停止与暂停**。`stop` 请求工作线程退出。紧急解除组合直接通知当前消息循环退出。界面在保护开启时轮询 `status`，因此托盘解除后可能稍晚才刷新显示。暂停截止时间基于工作线程的单调时钟。暂停时使用空规则，保留紧急解除和已拦截键的释放处理。统计按修饰键和虚拟键码索引，只计算首次命中。
 
 **录入**。用户主动发起时才建立单独的短期钩子。每次事件检查窗口是否仍在前台，结束、超时或失去焦点后卸载。按键测试使用独立的 `Keyboard` 实例模拟一组按下事件。
@@ -119,22 +121,36 @@ node tests/tray-extra.cjs
 
 [游戏库与备份界面测试](../tests/features.cjs) 验证游戏库去重与批量添加、放行设置隔离、冲突提示、自动备份上限、预览恢复和多语言布局。另外四套回归分别覆盖前台演练与时长边界、路径修复、配置对比与单游戏恢复、托盘暂停与提示偏好。原生单元测试用临时目录构建 Steam、Epic 和 GOG 样例，用合成时间验证手势边界，不向游戏发送按键。
 
+### 测试编译完成的 EXE
+
+关闭其他 KeyGuard 实例。准备好上面的 Node 依赖后，在仓库根目录执行以下命令。
+
+```powershell
+cargo build --release --locked
+.\tests\signing.ps1
+.\tests\executable.ps1
+```
+
+第二个脚本验证构建资源及未签名制品拒绝逻辑。最后一个脚本使用隔离的 WebView2 数据目录和临时本机调试端口，检查真实前端与 Rust 的配置迁移、白名单、单游戏恢复、重复来源校验和本轮暂停。它仅绑定虚构路径，不发送按键，不写入正式用户配置。测试数据保留在 `target/qa`。请仅测试可信构建。
+
+签名后的文件可通过 `-Executable` 指定。基金会签名的发布制品需额外指定 `-RequireFoundationSignature`，并传入 `-Version` 和不带 v 前缀的标签版本号。工作流会在没有签名凭据的单独任务中执行这项检查，成功后才进入发布环节。
+
 ## 推送标签发布正式版
 
-v0.6.0 由维护者自签名并手动发布，工作流保留构建与测试。以下步骤适用于后续的 SignPath 发布。
+默认使用 SignPath。选择维护者本地签名时，请在推送标签前阅读[本地签名流程](signing.md#选择本地签名的单个标签)。
 
-先完成 [SignPath 配置预检和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.6.1` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
+先完成 [SignPath 配置预检和审批准备](signing.md)，确认已启用正式签名策略。缺少凭据时，标签构建不会发布未签名版本。在包含本工作流的提交上创建并推送一个新的稳定版本标签。下面以 `v0.6.2` 为例。推送标签会触发公开发布，请先确认当前提交就是要发布的版本。
 
 ```powershell
 git switch main
 git pull --ff-only
 git log -1 --oneline
-git tag -a v0.6.1 -m "KeyGuard v0.6.1"
-git push origin refs/tags/v0.6.1
+git tag -a v0.6.2 -m "KeyGuard v0.6.2"
+git push origin refs/tags/v0.6.2
 ```
 
 - 仅接受 `v主版本.次版本.修订号`，每段取值为 0 到 65535，不带多余的前导零。预发布标签（如 `v0.1.1-rc.1`）、普通分支推送、PR 和手动运行不会发布正式版。
-- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.6.1`（Python 3.10+），再按上文构建。
+- [版本脚本](../.github/scripts/set-version.py) 仅在构建机的临时副本中同步 Cargo、锁文件和 Tauri 的版本号。仓库中的版本号不会自动提交。直接从标签源码在本地重建时，可先在独立副本内运行 `python .github/scripts/set-version.py v0.6.2`（Python 3.10+），再按上文构建。
 - Windows 检查和测试通过后，流程核对 EXE 元数据并向 SignPath 提交签名。维护者审批通过后，工作流在 Windows 验证签名和时间戳，对已签名 EXE 生成 SHA-256，从 CHANGELOG.md 提取同版本章节作为发布说明。独立发布任务使用 GitHub 自带的令牌，核对提交和 SHA-256，然后将 `KeyGuard-windows-x64.exe` 和 `SHA256SUMS.txt` 附到正式 Release。
 - 多个发布任务排队执行。补发较旧版本时保留当前最新版。已存在的发布不会被覆盖。若发布因网络问题中断，请检查 [Actions 日志](https://github.com/SevenJL/keyguard/actions/workflows/windows.yml) 和 [Releases](https://github.com/SevenJL/keyguard/releases) 中是否有未完成的草稿。
 

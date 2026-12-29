@@ -48,8 +48,13 @@ tips.onchange=()=>setGameTips(tips.checked,true);
 setGameTips(localStorage.getItem(tipKey)==='yes',false);
 
 let suspendedGames=new Set(),suspendedGame=null;
+let trayList=null,visiblePaused=0,diagnosisState=null;
 function syncTrayExtras(state){
-  suspendedGames=new Set(state.active?state.suspended:[]);
+  const names=state.active?state.suspended??[]:[];
+  if(names.length!==suspendedGames.size||names.some(name=>!suspendedGames.has(name))){
+    suspendedGames=new Set(names);
+    trayList=null;
+  }
   suspendedGame=state.active?state.suspended_game:null;
 }
 
@@ -65,14 +70,28 @@ function renderTrayExtras(){
       ?local('恢复此游戏','Resume this game','このゲームを再開')
       :local('本轮暂停此游戏','Pause for this session','今回のみ一時停止');
   }
-  for(const option of $('profile').options){
-    const game=config.games[Number(option.value)];
-    if(!game)continue;
-    const text=(game.disabled?'⏸ ':available&&suspendedGames.has(game.name)?'⏳ ':'')+game.name;
-    if(option.textContent!==text)option.textContent=text;
+  // changeEditor replaces the options. Status polls otherwise only need
+  // to adjust labels when session pauses or protection change.
+  const options=$('profile').options;
+  if(!trayList||trayList.first!==options[0]||trayList.available!==available){
+    trayList={first:options[0],available};
+    visiblePaused=0;
+    for(const option of options){
+      const game=config.games[Number(option.value)];
+      if(!game)continue;
+      const suspended=available&&!game.disabled&&game.selected.length&&suspendedGames.has(game.name);
+      if(suspended)visiblePaused++;
+      const text=(game.disabled?'⏸ ':suspended?'⏳ ':'')+game.name;
+      if(option.textContent!==text)option.textContent=text;
+    }
   }
-  if(!available||!suspendedGames.size)return;
-  const n=suspendedGames.size;
+  if(!diagnosisState||diagnosisState.config!==config||diagnosisState.active!==active||
+     diagnosisState.paused!==!!paused||diagnosisState.games!==suspendedGames){
+    diagnosisState={config,active,paused:!!paused,games:suspendedGames};
+    if(detected&&!$('inspect').disabled&&$('kit').open)showDiagnosis(detected);
+  }
+  if(!available||!visiblePaused)return;
+  const n=visiblePaused;
   const line=$('summary');
   if(suspendedGame&&!paused){
     $('state').textContent=tr('已暂停');

@@ -9,6 +9,13 @@
 #repairList input{accent-color:#108362;width:17px;height:17px;flex:none}
 #repairList select{min-width:0;margin:0;font-size:12px;text-overflow:ellipsis}
 #repairList button{grid-column:2}
+#repairList .repairPages:not([hidden]){display:flex;grid-column:1/-1;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+#repairList .repairPages button{padding:4px 8px;font-size:12px;height:auto}
+#repairList .repairPages button:first-child:disabled{display:none}
+#skippedPaths{font-size:12px;color:var(--sub);margin:8px 0}
+#skippedPaths summary{cursor:pointer}
+#skippedPaths div{white-space:pre-wrap;max-height:18vh;overflow:auto;overflow-wrap:anywhere;user-select:text}
+#kitMsg{overflow-wrap:anywhere}
 #repairStatus:empty{display:none}
 #applyRepairs,#addRoot,#discover>button{margin-top:5px}
 #applyRepairs:enabled{background:#108362;color:white}

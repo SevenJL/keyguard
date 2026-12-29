@@ -1,6 +1,6 @@
 //! Per-session game controls and opt-in, non-activating status messages.
 use crate::{
-    games::{path_key, Config, Game},
+    games::{Config, Game},
     settings::{loc, TITLES},
     Guard, Shared, Status,
 };
@@ -25,30 +25,44 @@ impl Guard {
             .map(|(_, name)| name.as_str())
     }
 
-    // Renaming a profile should not silently turn its protection back on.
-    // Respect the current session only, never persist exceptions to disk.
-    pub(crate) fn retain_suspended(&mut self, next: &Config) {
+    // A live edit may rename one profile and replace all its paths in one save.
+    // Its slot is stable during that operation. Adding/removing profiles changes
+    // the length, and bulk operations never rename or reorder the list. Full
+    // imports are only allowed while stopped. No session data goes into backups.
+    pub(crate) fn reconcile_profiles(&mut self, next: &Config) {
+        let previous = &self.config.games;
+        let same_slots = previous.len() == next.games.len();
+        let mut renamed = None;
+        let mut single_edit = same_slots;
+        let mut changed = !same_slots || self.config.automatic != next.automatic;
+        for (old, new) in previous.iter().zip(&next.games) {
+            if old.name != new.name {
+                changed = true;
+                if renamed.replace((&old.name, &new.name)).is_some() {
+                    single_edit = false;
+                }
+            }
+            changed |= eligible(old) != eligible(new);
+        }
+        if changed {
+            self.menu_generation = self.menu_generation.wrapping_add(1);
+        }
         if !next.automatic || self.suspended.is_empty() {
             self.suspended.clear();
             return;
         }
-        let old_paths: BTreeSet<_> = self
-            .config
-            .games
-            .iter()
-            .filter(|g| self.suspended.contains(&g.name))
-            .flat_map(|g| g.paths.iter().map(|p| path_key(p)))
-            .collect();
-        self.suspended = next
-            .games
-            .iter()
-            .filter(|g| {
-                eligible(g)
-                    && (self.suspended.contains(&g.name)
-                        || g.paths.iter().any(|p| old_paths.contains(&path_key(p))))
-            })
-            .map(|g| g.name.clone())
-            .collect();
+        if single_edit {
+            if let Some((old, new)) = renamed {
+                if self.suspended.remove(old) {
+                    self.suspended.insert(new.clone());
+                }
+            }
+            return;
+        }
+        // Keep a paused profile even while its rules are temporarily empty,
+        // but never pass a deleted profile's pause to its neighbour.
+        let names: BTreeSet<_> = next.games.iter().map(|g| g.name.as_str()).collect();
+        self.suspended.retain(|name| names.contains(name.as_str()));
     }
 
     fn suspend(&mut self, name: &str, paused: bool) -> Result<(), String> {
@@ -75,8 +89,9 @@ impl Guard {
             // Clear the old binding synchronously. Only the watcher may reactivate
             // a resumed profile, after checking the latest foreground identity.
             let controls = &self.worker.as_ref().unwrap().controls;
+            let mut binding = controls.binding.write().unwrap();
             controls.arm(false, None);
-            *controls.binding.write().unwrap() = None;
+            *binding = None;
             if !paused {
                 self.matched = None
             }
@@ -106,7 +121,7 @@ pub fn tray_action(app: &AppHandle, id: &str) {
     };
     let state = app.state::<Shared>();
     let mut g = state.lock().unwrap();
-    if g.generation != generation {
+    if g.menu_generation != generation {
         return;
     }
     if let Some(name) = g.config.games.get(index).map(|game| game.name.clone()) {
@@ -129,41 +144,60 @@ pub fn game_tips(enabled: bool) {
 #[derive(Default)]
 pub struct Updates {
     menu: Option<(u64, &'static str, bool)>,
+    generation: u64,
+    paused: BTreeSet<String>,
     // Only the most recent foreground game is needed to detect a transition.
     last: Option<(String, bool)>,
 }
 pub struct Update {
     rows: Option<Vec<(String, String)>>,
+    relabel: Vec<(usize, String)>,
     notice: Option<String>,
 }
 
 impl Updates {
     pub fn changes(&mut self, g: &Guard) -> Update {
         let active = g.active() && g.config.automatic;
-        let key = (g.generation, loc(TITLES), active);
-        let rows = (self.menu != Some(key)).then(|| {
+        let key = (g.menu_generation, loc(TITLES), active);
+        let mut relabel = Vec::new();
+        let mut rows = None;
+        if self.menu != Some(key) || self.generation != g.generation {
+            let rebuild = self.menu != Some(key);
             self.menu = Some(key);
-            if !active {
-                return Vec::new();
+            self.generation = g.generation;
+            if rebuild {
+                rows = Some(Vec::new());
             }
-            g.config
-                .games
-                .iter()
-                .enumerate()
-                .filter(|(_, game)| eligible(game))
-                .map(|(index, game)| {
-                    let verb = if g.suspended.contains(&game.name) {
+            if active && (rebuild || self.paused != g.suspended) {
+                for (slot, (index, game)) in g
+                    .config
+                    .games
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, game)| eligible(game))
+                    .enumerate()
+                {
+                    let paused = g.suspended.contains(&game.name);
+                    if !rebuild && paused == self.paused.contains(&game.name) {
+                        continue;
+                    }
+                    let verb = if paused {
                         loc(["恢复", "Resume", "恢復", "再開"])
                     } else {
                         loc(["暂停", "Pause", "暫停", "停止"])
                     };
-                    (
-                        format!("game:{}:{index}", g.generation),
-                        format!("{verb} · {}", game.name.replace('&', "&&")),
-                    )
-                })
-                .collect()
-        });
+                    let text = format!("{verb} · {}", game.name.replace('&', "&&"));
+                    if let Some(rows) = rows.as_mut() {
+                        rows.push((format!("game:{}:{index}", g.menu_generation), text));
+                    } else {
+                        relabel.push((slot, text));
+                    }
+                }
+                self.paused.clone_from(&g.suspended);
+            } else if !active {
+                self.paused.clear();
+            }
+        }
         let notice = if active && TIPS.load(Ordering::Relaxed) {
             let next = g
                 .matched
@@ -174,7 +208,11 @@ impl Updates {
             self.last = None;
             None
         };
-        Update { rows, notice }
+        Update {
+            rows,
+            relabel,
+            notice,
+        }
     }
     fn transition(&mut self, next: Option<(&str, bool)>) -> Option<String> {
         if self
@@ -211,7 +249,7 @@ impl Updates {
 
 impl Update {
     pub fn apply(self, app: &AppHandle, menu: &Submenu<Wry>) {
-        if self.rows.is_none() && self.notice.is_none() {
+        if self.rows.is_none() && self.relabel.is_empty() && self.notice.is_none() {
             return;
         }
         let menu = menu.clone();
@@ -227,9 +265,36 @@ impl Update {
             }
             if let Some(rows) = self.rows {
                 let _ = update_menu(&menu, rows);
+            } else if !self.relabel.is_empty() {
+                let _ = relabel_games(&menu, self.relabel);
             }
         });
     }
+}
+
+const PAGE_SIZE: usize = 20;
+
+// Only touch menu items whose pause label changed. Tauri schedules updates
+// on the UI thread in order, so slots match the last completed rebuild.
+fn relabel_games(menu: &Submenu<Wry>, labels: Vec<(usize, String)>) -> tauri::Result<()> {
+    let root = menu.items()?;
+    for (slot, label) in labels {
+        let Some(item) = root.get(slot / PAGE_SIZE) else {
+            continue;
+        };
+        if let Some(page) = item.as_submenu() {
+            if let Some(entry) = page
+                .items()?
+                .get(slot % PAGE_SIZE)
+                .and_then(|e| e.as_menuitem())
+            {
+                entry.set_text(label)?;
+            }
+        } else if let Some(entry) = root.get(slot).and_then(|e| e.as_menuitem()) {
+            entry.set_text(label)?;
+        }
+    }
+    Ok(())
 }
 
 fn update_menu(menu: &Submenu<Wry>, rows: Vec<(String, String)>) -> tauri::Result<()> {
@@ -244,13 +309,17 @@ fn update_menu(menu: &Submenu<Wry>, rows: Vec<(String, String)>) -> tauri::Resul
         menu.remove(&item)?
     }
     let app = menu.app_handle();
-    for (page, chunk) in rows.chunks(20).enumerate() {
-        let parent = if rows.len() <= 20 {
+    for (page, chunk) in rows.chunks(PAGE_SIZE).enumerate() {
+        let parent = if rows.len() <= PAGE_SIZE {
             menu.clone()
         } else {
             let sub = Submenu::new(
                 app,
-                format!("{}–{}", 20 * page + 1, 20 * page + chunk.len()),
+                format!(
+                    "{}–{}",
+                    PAGE_SIZE * page + 1,
+                    PAGE_SIZE * page + chunk.len()
+                ),
                 true,
             )?;
             menu.append(&sub)?;
@@ -447,6 +516,7 @@ mod popup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::games::path_key;
     #[test]
     fn tips_only_report_transitions() {
         let mut state = Updates::default();
@@ -480,10 +550,11 @@ mod tests {
         assert!(updates.changes(&guard).rows.is_none());
         assert!(guard.suspend("Unknown", true).is_err());
         guard.suspend("A", true).unwrap();
-        let paused = updates.changes(&guard).rows.unwrap();
-        assert_ne!(rows[0].0, paused[0].0);
-        assert_ne!(rows[0].1, paused[0].1);
-        assert_eq!(rows[1].1, paused[1].1);
+        let update = updates.changes(&guard);
+        assert!(update.rows.is_none());
+        assert_eq!(update.relabel.len(), 1);
+        assert_eq!(update.relabel[0].0, 0);
+        assert_ne!(update.relabel[0].1, rows[0].1);
         if let Some(focus) = crate::Focus::current() {
             // Never intercept real input during a desktop test.
             for (_, rules) in guard.targets.values_mut() {
@@ -508,13 +579,37 @@ mod tests {
         }
         let mut next = guard.config.clone();
         next.games[0].name = "Renamed".into();
-        guard.retain_suspended(&next);
+        next.games[0].paths = vec![r"C:\Moved\new.exe".into()];
+        guard.reconcile_profiles(&next);
         guard.config = next;
         assert_eq!(guard.status(false).suspended, vec!["Renamed"]);
         assert!(guard.config.games.iter().all(|game| !game.disabled));
+        assert!(updates.changes(&guard).rows.is_some());
+        let mut empty = guard.config.clone();
+        empty.games[0].selected.clear();
+        guard.reconcile_profiles(&empty);
+        let original = std::mem::replace(&mut guard.config, empty);
+        assert_eq!(updates.changes(&guard).rows.unwrap().len(), 1);
+        guard.reconcile_profiles(&original);
+        guard.config = original;
+        assert_eq!(guard.status(false).suspended, vec!["Renamed"]);
+        assert_eq!(updates.changes(&guard).rows.unwrap().len(), 2);
+        let mut timing = guard.config.clone();
+        timing.games[0].options.double_ms = Some(520);
+        guard.reconcile_profiles(&timing);
+        guard.generation += 1;
+        guard.config = timing;
+        let update = updates.changes(&guard);
+        assert!(update.rows.is_none() && update.relabel.is_empty());
         guard.suspend("Renamed", false).unwrap();
         assert!(guard.status(false).suspended.is_empty());
         guard.suspend("B", true).unwrap();
+        let mut smaller = guard.config.clone();
+        smaller.games.remove(1);
+        guard.reconcile_profiles(&smaller);
+        guard.config = smaller;
+        assert!(guard.suspended.is_empty());
+        guard.suspend("Renamed", true).unwrap();
         guard.stop().unwrap();
         assert!(updates.changes(&guard).rows.unwrap().is_empty());
         assert!(guard.status(false).suspended.is_empty());

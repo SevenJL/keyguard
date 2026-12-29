@@ -31,6 +31,7 @@ use windows_sys::{
 #[derive(Default)]
 struct Guard {
     generation: u64,
+    menu_generation: u64,
     worker: Option<Worker>,
     config: Config,
     targets: Targets,
@@ -248,12 +249,13 @@ fn protect(state: State<'_, Shared>, config: Config, start: bool) -> Result<Stat
     } else if start {
         guard.worker = Some(Worker::start(binding)?);
         guard.suspended.clear();
+        guard.menu_generation = guard.menu_generation.wrapping_add(1);
     } else {
         return Ok(guard.status(false));
     }
     guard.generation = guard.generation.wrapping_add(1);
     guard.matched = None;
-    guard.retain_suspended(&config);
+    guard.reconcile_profiles(&config);
     guard.config = config;
     guard.exclusions = Arc::new(exclusions);
     guard.targets = targets;

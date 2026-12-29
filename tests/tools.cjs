@@ -38,7 +38,11 @@ async function run(){
           case 'pause': s.paused=args.seconds;return s;
           case 'stop': s.active=false;s.paused=0;return s;
           case 'capture': return tab;
-          case 'test_rule': return args.selected.find(c=>c.key===args.chord.key && c.mods===args.chord.mods);
+          case 'test_rule':
+            if(window.delayRule)return new Promise((resolve,reject)=>{
+              window.finishRule=fail=>fail?reject(Error('expired')):resolve({main:args.chord});
+            });
+            return args.selected.find(c=>c.key===args.chord.key && c.mods===args.chord.mods);
           case 'statistics': return [[tab,2],[win,3]];
           case 'startup': if(args)s.run=args.enabled;return s.run;
           case 'export_config': s.backup=args.data;return true;
@@ -170,6 +174,42 @@ async function run(){
     await click('#tryRule');
     await wait('#testResult','Would pass');
     await shot('tester');
+    // The same manual chord in a reopened dialog belongs to a new request,
+    // even if the current game or selected key eventually changes back.
+    await p.evaluate(()=>{
+      localStorage.setItem('keyguard.config.v2',JSON.stringify({
+        automatic:true,fullscreen:false,selected:[],flex:[],games:[
+          {name:'A',selected:['1:115'],paths:['C:\\Games\\A.exe'],flex:[]},
+          {name:'B',selected:['0:20'],paths:['C:\\Games\\B.exe'],flex:[]}
+        ]
+      }));
+    });
+    await p.reload();
+    for(const [target,fail] of [['1',false],['0',true]]){
+      await el('#profile').selectOption('0');
+      await click('#testPanel');
+      await p.evaluate(()=>{window.delayRule=true;window.pendingRule=$('tryRule').onclick();});
+      await click('#custom .quiet.dismiss');
+      await el('#profile').selectOption(target);
+      await click('#testPanel');
+      await p.evaluate(async fail=>{
+        window.finishRule(fail);
+        await window.pendingRule;
+      },fail);
+      assert.equal(await text('#testResult'),'');
+      await click('#custom .quiet.dismiss');
+    }
+    await click('#testPanel');
+    for(const change of ['editor','revision']){
+      await p.evaluate(async change=>{
+        const result=$('tryRule').onclick();
+        if(change==='editor')changeEditor(1);
+        else revision++;
+        window.finishRule(false);
+        await result;
+      },change);
+      assert.equal(await text('#testResult'),'');
+    }
     assert.deepEqual(errors,[]);
     console.log('Tools UI passed: scan diffs, filters, full screen, pause, counts, capture, testing, backup validation, settings, language and theme.');
   } finally {await browser.close();}

@@ -13,7 +13,7 @@ function loadSnapshots(){
   for(const record of records){
     if(!Number.isFinite(record?.at)||typeof record.value!=='string')continue;
     let value;
-    try{value=encodeProfile(validateBackup(fullBackup(JSON.parse(record.value))));}
+    try{value=encodeProfile(validateBackup(fullBackup(JSON.parse(record.value)),{allowDuplicateSources:true}));}
     catch{continue;}
     if(!seen.has(value))list.push({at:record.at,value});
     seen.add(value);
@@ -66,22 +66,39 @@ function modeSuffix(item,id,settings=config){
   if(mode==='hold'&&settings.no_replay)return ' · '+holdDisabled();
   return mode==='block'?'':' · '+tr(modes[mode]);
 }
-function validException(item,id){
-  const c=chord(id);
-  return !invalid(c)&&!item.selected.includes(id)&&!(c.mods&8&&item.selected.includes('0:91'))&&
-    item.flex.some(base=>{
-      const {mods,key}=chord(base);
-      return key===c.key&&mods!==c.mods&&(mods&c.mods)===mods;
-    });
+// Precompute strict supersets once for all 16 modifier combinations. Union
+// them per primary key so overlapping inclusive rules produce one candidate.
+const extraModifiers=Array.from({length:16},(_,base)=>{
+  let bits=0;
+  for(let mods=base+1;mods<16;mods++)if((base&mods)===base)bits|=1<<mods;
+  return bits;
+});
+function exceptionIndex(item){
+  const selected=new Set(item.selected), masks=new Map(), eligible=new Set();
+  for(const id of item.flex){
+    const {key,mods}=chord(id);
+    masks.set(key,(masks.get(key)??0)|extraModifiers[mods]);
+  }
+  const max=selected.has('0:91')?8:16;
+  for(const [key,bits] of masks){
+    for(let mods=1;mods<max;mods++){
+      if(!(bits&(1<<mods)))continue;
+      const id=mods+':'+key;
+      if(!selected.has(id)&&!invalid({mods,key}))eligible.add(id);
+    }
+  }
+  return eligible;
 }
 function pruneModes(item){
   if(item.whitelist){
-    item.whitelist=item.whitelist.filter(id=>validException(item,id));
+    const allowed=exceptionIndex(item);
+    item.whitelist=item.whitelist.filter(id=>allowed.has(id));
     if(!item.whitelist.length)delete item.whitelist;
   }
+  const selected=new Set(item.selected);
   for(const mode of ['hold','double']){
     if(!item[mode])continue;
-    item[mode]=item[mode].filter(id=>item.selected.includes(id));
+    item[mode]=item[mode].filter(id=>selected.has(id));
     if(!item[mode].length)delete item[mode];
   }
 }
@@ -96,6 +113,7 @@ function modeUnavailable(item,id){
 
 function analyze(item){
   const messages=[],byKey=new Map(),inclusive=new Set(item.flex),hidden=[];
+  const exceptions=new Set(item.whitelist);
   const label=id=>keysOf(id).join('+');
   const pass=Number($('passKey').value);
   const win=item.selected.includes('0:91');
@@ -119,7 +137,7 @@ function analyze(item){
       const matches=rules.filter(r=>mods===r.mods||visible===r.mods||(r.flex&&(mods&r.mods)===r.mods));
       if(!matches.length)continue;
       const id=mods+':'+key;
-      if(item.whitelist?.includes(id)&&!(key===pass&&mods===6))continue;
+      if(exceptions.has(id)&&!(key===pass&&mods===6))continue;
       if(found.has(id))busy.push(label(id));
       if(key===pass&&mods===6){
         messages.push(label(id)+' · '+triggerNotice());
@@ -141,6 +159,7 @@ function analyze(item){
 
 function renderRules(){
   const item=current()??{selected:[],flex:[]};
+  const inclusive=new Set(item.flex);
   renderInputOptions(item);
   $('ruleTarget').textContent=currentName()+' · '+item.selected.length;
   const rows=$('ruleModes');
@@ -172,7 +191,7 @@ function renderRules(){
       if(!await commit(next,editing))$('kitMsg').textContent=$('toast').textContent;
       renderRules();
     };
-    row.append(keysOf(id).join(' + ')+(item.flex.includes(id)?' · '+tr('包含匹配'):''),select);
+    row.append(keysOf(id).join(' + ')+(inclusive.has(id)?' · '+tr('包含匹配'):''),select);
     return row;
   }));
   if(!item.selected.length)rows.textContent=local('请先选择快捷键','Select shortcuts first','先にキーを選択してください');
@@ -189,8 +208,34 @@ function renderRules(){
 }
 
 let discoveryId=Date.now()>>>0, discoveryTimer;
+// Reuse only successful scans in memory. Manual scans always go to the OS.
+let librarySnapshot=null,libraryExpiry;
+const libraryLifetime=60000;
+function discardLibrary(){
+  clearTimeout(libraryExpiry);
+  librarySnapshot=null;
+}
+function recentLibrary(){
+  if(!librarySnapshot)return null;
+  const elapsed=Date.now()-librarySnapshot.at;
+  if(elapsed<0||elapsed>=libraryLifetime)discardLibrary();
+  return librarySnapshot?.report??null;
+}
+async function gamePathStates(paths,serial){
+  const result=[];
+  for(let i=0;i<paths.length;i+=512){
+    const batch=paths.slice(i,i+512);
+    const states=await invoke('check_game_paths',{paths:batch});
+    if(serial!==discoveryId||!$('kit').open)throw 'cancelled';
+    if(!Array.isArray(states)||states.length!==batch.length||
+       !states.every(s=>['available','missing','skipped'].includes(s)))throw 'scanError';
+    result.push(...states);
+  }
+  return result;
+}
 function resetDiscovery(){
   resetRepairs();
+  lastLibrary=null;
   if(discoveryTimer!==undefined){
     clearInterval(discoveryTimer);
     discoveryTimer=undefined;
@@ -199,7 +244,10 @@ function resetDiscovery(){
   discoveryId=(discoveryId+1)>>>0;
   $('cancelDiscovery').hidden=true;
   $('findGames').disabled=false;
+  $('findGames').textContent=tr('扫描游戏库');
   $('addFound').disabled=true;
+  $('addFound').onclick=null;
+  $('candidates').inert=false;
   $('discoveryStatus').textContent='';
   $('candidates').replaceChildren();
 }
@@ -227,9 +275,12 @@ function discoverySummary(report){
     report.invalid&&local('无效清单','Invalid manifests','無効なマニフェスト')+' × '+report.invalid
   ].filter(Boolean);
 }
-$('findGames').onclick=async()=>{
+$('findGames').onclick=()=>scanLibrary(false);
+async function scanLibrary(reuse){
   resetDiscovery();
   const serial=discoveryId;
+  const cached=reuse&&recentLibrary();
+  if(!cached)discardLibrary();
   $('checkPaths').disabled=true;
   $('findGames').disabled=true;
   $('discoveryStatus').textContent=local('正在读取安装清单…','Reading manifests…','インストール情報を確認中…');
@@ -245,10 +296,15 @@ $('findGames').onclick=async()=>{
     finally{reading=false;}
   },300);
   try{
-    const report=await invoke('discover_games',{request:serial});
-    if(serial!==discoveryId)return;
+    const report=cached||await invoke('discover_games',{request:serial});
+    if(serial!==discoveryId||!$('kit').open)return;
     const games=report.games;
+    if(!cached){
+      librarySnapshot={report,at:Date.now()};
+      libraryExpiry=setTimeout(discardLibrary,libraryLifetime);
+    }
     lastLibrary=games;
+    $('findGames').textContent=local('重新扫描游戏库','Rescan libraries','ゲームを再検索');
     const taken=new Set(config.games.flatMap(g=>g.paths.map(pathKey)));
     const registered=new Set(config.games.map(g=>g.source_id).filter(Boolean));
     const choices=[];
@@ -273,19 +329,32 @@ $('findGames').onclick=async()=>{
     }
     const summary=choices.length?local('可添加','Available','追加可能')+' · '+choices.length:
       local('未发现新游戏，可通过添加游戏手动选择 EXE。','No new games. Use Add game to select an EXE.','新しいゲームなし。ゲーム追加から EXE を選択できます。');
-    $('discoveryStatus').textContent=[summary,...discoverySummary(report)].join(' / ');
+    const cachedNote=local('复用最近扫描，点击扫描游戏库可刷新','Recent results. Scan libraries to refresh.','直近の結果です。再検索して更新できます。');
+    $('discoveryStatus').textContent=[summary,...discoverySummary(report),cached&&cachedNote].filter(Boolean).join(' / ');
     $('addFound').onclick=async()=>{
       if(active)return $('kitMsg').textContent=local('请先解除保护再添加游戏。','Stop protection before adding games.','追加前に保護を停止してください。');
       if(pending||!picked().length)return;
-      const names=new Set(config.games.map(g=>g.name.trim().toLowerCase()));
-      const games=config.games.slice(),first=games.length;
-      for(const {name,select,source_id} of picked()){
-        games.push({name:uniqueTitle(name,names),disabled:false,paths:[select.value],selected:[...config.selected],flex:[...config.flex],...(source_id?{source_id}:{})});
-      }
-      if(await commit({...config,games,automatic:true,fullscreen:false},first)){
-        $('kit').close();
-        switchTab('chosen');
-      }else $('kitMsg').textContent=$('toast').textContent;
+      const adding=picked().map(({name,select,source_id})=>({name,path:select.value,source_id}));
+      $('addFound').disabled=$('candidates').inert=true;
+      try{
+        const states=await gamePathStates(adding.map(g=>g.path),serial);
+        if(serial!==discoveryId||!$('kit').open||active||pending)return;
+        if(states.some(s=>s!=='available')){
+          discardLibrary();
+          $('kitMsg').textContent=local('程序无法确认，请重新扫描游戏库。','Could not verify the EXE. Scan libraries again.','実行ファイルを確認できません。再検索してください。');
+          return;
+        }
+        const names=new Set(config.games.map(g=>g.name.trim().toLowerCase()));
+        const games=config.games.slice(),first=games.length;
+        for(const {name,path,source_id} of adding){
+          games.push({name:uniqueTitle(name,names),disabled:false,paths:[path],selected:[...config.selected],flex:[...config.flex],...(source_id?{source_id}:{})});
+        }
+        if(await commit({...config,games,automatic:true,fullscreen:false},first)){
+          $('kit').close();
+          switchTab('chosen');
+        }else $('kitMsg').textContent=$('toast').textContent;
+      }catch(e){if(serial===discoveryId)$('kitMsg').textContent=errorText(e);}
+      finally{if(serial===discoveryId)$('addFound').disabled=$('candidates').inert=false;}
     };
   }catch(e){
     if(serial===discoveryId)$('discoveryStatus').textContent=errorText(e);
@@ -298,5 +367,5 @@ $('findGames').onclick=async()=>{
       $('checkPaths').disabled=false;
     }
   }
-};
-$('kit').addEventListener('close',resetDiscovery);
+}
+$('kit').addEventListener('close',()=>{if(!$('kit').open)resetDiscovery();});

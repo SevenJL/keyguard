@@ -18,6 +18,28 @@ function readStoredConfig(){
 }
 
 const fullBackup=c=>({format:'keyguard-2',config:c});
+const backupLimit=1024*1024;
+const backupTooLarge=()=>local(
+  '补全默认字段后，完整备份超过 1 MiB。请减少游戏、路径或规则后重试。',
+  'The full backup exceeds 1 MiB after filling defaults. Reduce the number of games, paths or rules.',
+  '既定値を含むバックアップが 1 MiB を超えています。ゲーム、パス、ルールを減らしてください。');
+const utf8Size=text=>new TextEncoder().encode(text).length;
+// Size the canonical export including the JSON wrapper, not the input file,
+// the compact local record, or JavaScript's UTF-16 character count.
+const wrapperBytes=utf8Size(JSON.stringify(fullBackup(null)))-4;
+const fullBackupSize=encoded=>utf8Size(encoded)+wrapperBytes;
+function checkBackupSize(c){
+  if(fullBackupSize(encodeProfile(c))>backupLimit)throw 'backupTooLarge';
+}
+function duplicateSources(games){
+  const groups=new Map();
+  games.forEach((game,i)=>{
+    if(!game.source_id)return;
+    if(!groups.has(game.source_id))groups.set(game.source_id,[]);
+    groups.get(game.source_id).push(i);
+  });
+  return [...groups].filter(([,owners])=>owners.length>1);
+}
 async function checkedConfig(c){
   const checked=validateBackup(fullBackup(c));
   await invoke('validate_config',{config:nativeConfig(checked)});
@@ -33,10 +55,15 @@ const historyWarning=()=>local('配置已保存，但自动备份未写入。请
 
 // Keep previous values until the native update succeeds. Restore in reverse
 // order, so quota reclaimed from history is returned after restoring the main data.
-function saveConfig(next){
+function saveConfig(next,{salvage=false}={}){
   const changes=[];
   const before=needsRecovery?null:encodeProfile(config),after=encodeProfile(next);
   if(before===after)return null;
+  if(duplicateSources(next.games).length)throw 'duplicateSource';
+  const size=fullBackupSize(after);
+  // Existing oversized installations must remain editable down to the limit.
+  // Salvage operates only on the current local data and retains the original.
+  if(size>backupLimit&&!(needsRecovery&&salvage)&&(!before||size>=fullBackupSize(before)))throw 'backupTooLarge';
   let history;
   try{history=loadSnapshots();}
   catch{history=null;}
@@ -104,6 +131,11 @@ function showRecovery(){
   $('original').hidden=raw===null;
   $('original').open=false;
   $('rawConfig').value=raw??'';
+  if(needsRecovery){
+    try{
+      if(duplicateSources(readStoredConfig().games).length)reportOption(errorText('duplicateSource')+' · '+$('salvage').textContent);
+    }catch{ /* The recovery panel already explains damaged data. */ }
+  }else if(fullBackupSize(encodeProfile(config))>backupLimit)reportOption(backupTooLarge());
 }
 
 // Never silently discard a game on ordinary startup. Only the explicit preview

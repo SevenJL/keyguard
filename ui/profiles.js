@@ -101,6 +101,45 @@ function setupRestoreScope(){
 }
 setupRestoreScope();
 
+// Legacy duplicates belong to the preview until a user chooses an owner. Never
+// discard a profile, choose by list order or mutate the incoming history record.
+function resolveSources(c,conflicts,serial,preview){
+  const detail=$('importDetail');
+  detail.replaceChildren();
+  detail.scrollTop=0;
+  $('importSummary').textContent=errorText('duplicateSource')+' '+local(
+    '为每个来源选择保留关联的游戏，或解除所有关联。所有游戏、路径和规则都会保留。',
+    'Choose one game to keep each source or unlink it from all games. All games, paths and rules are retained.',
+    '各出所に関連付けるゲームを選ぶか、すべての関連付けを解除してください。ゲーム、パス、ルールは残ります。');
+  const button=document.createElement('button');
+  button.id='sourceResolution';
+  button.disabled=true;
+  button.textContent=local('预览处理结果','Preview changes','変更を確認');
+  const decisions=conflicts.map(([id,owners])=>{
+    const line=document.createElement('div'),label=document.createElement('label'),select=document.createElement('select');
+    select.append(new Option(local('请选择游戏','Choose game','ゲームを選択'),''),
+      ...owners.map(i=>new Option(c.games[i].name,String(i))),
+      new Option(local('全部解除关联','Unlink all','すべて解除'),'-1'));
+    select.onchange=()=>{button.disabled=decisions.some(row=>!row.select.value);};
+    label.append(id,select);
+    line.append(label);
+    detail.append(line);
+    return {select,owners};
+  });
+  button.onclick=()=>{
+    if(button.disabled||serial!==importSerial||active||pending||!$('options').open)return;
+    const next=structuredClone(c);
+    for(const {select,owners} of decisions){
+      for(const i of owners)if(i!==Number(select.value))delete next.games[i].source_id;
+    }
+    preview(next);
+  };
+  $('applyImport').hidden=true;
+  $('applyImport').before(button);
+  $('importBox').hidden=false;
+  $('importSummary').scrollIntoView({block:'nearest'});
+}
+
 function configureRestoreScope(c,showAll){
   const scope=$('restoreScope');
   $('restoreLabel').hidden=!c;
@@ -141,14 +180,15 @@ function configureRestoreScope(c,showAll){
     try{
       const checked=await checkedConfig(next);
       if(serial!==importSerial||!$('options').open||active)return;
+      checkBackupSize(checked);
       const summary=(previous?local('仅替换同名游戏','Replace this game only','このゲームのみ置換'):
         local('仅添加此游戏','Add this game only','このゲームのみ追加'))+' · '+item.name;
       const changes=previous?profileDiff(previous,item):['+ '+item.name];
       if(previous&&previous.name!==item.name)changes.unshift(previous.name+' → '+item.name);
       renderBackup(checked,target,{summary,parts:[item],changes,
         button:local('确认恢复此游戏','Restore game','ゲームを復元')});
-    }catch{
-      if(serial===importSerial)reject(tr('备份无效，请检查文件大小、路径或保留组合。'));
+    }catch(error){
+      if(serial===importSerial)reject(error==='backupTooLarge'||error==='duplicateSource'?errorText(error):tr('备份无效，请检查文件大小、路径或保留组合。'));
     }
   };
 }

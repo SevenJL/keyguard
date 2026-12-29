@@ -14,6 +14,15 @@ KeyGuard helps prevent accidental window switches, game exits and Start menu pop
 
 ![KeyGuard in dark mode comparing sample scan data](docs/preview-en.png)
 
+## [v0.6.2](https://github.com/SevenJL/keyguard/releases/tag/v0.6.2) fixes and improvements
+
+- Path repair filters conflicting game IDs, separates skipped paths from missing files and pages through matching executables.
+- Template previews refresh when rules change. Resolve duplicate source IDs in older backups without deleting profiles or their rules.
+- Temporary pauses survive renaming and moving a game in one edit or temporarily clearing its rules. Diagnostics can resume an individually paused game.
+- Rehearsal uses a monotonic timer. Test results stay with the profile being tested. Editing shortcut exceptions preserves unsaved timing fields in the open dialog.
+
+[Full changelog](CHANGELOG.md) · [Download v0.6.2](https://github.com/SevenJL/keyguard/releases/download/v0.6.2/KeyGuard-windows-x64.exe)
+
 ## [v0.6.0](https://github.com/SevenJL/keyguard/releases/tag/v0.6.0) game profiles and shortcut exceptions
 
 | Goal | How to do it |
@@ -43,7 +52,7 @@ Exit KeyGuard and replace the EXE to upgrade. Existing profiles keep the 400 ms 
 
 Download and run [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe). No GitHub account or extraction is required. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if missing.
 
-**v0.6.0 uses the maintainer's temporary self-signed certificate and a DigiCert timestamp.** Windows may show an unknown publisher warning. SignPath Foundation did not sign this release. Do not install a root certificate to suppress the warning. [Check the signature](CODE_SIGNING.md#verify-a-download) and compare the output of `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
+**v0.6.2 uses the maintainer's temporary self-signed certificate and a DigiCert timestamp.** Windows may show an unknown publisher warning. SignPath Foundation did not sign this release. Do not install a root certificate to suppress the warning. [Check the signature](CODE_SIGNING.md#verify-a-download) and compare the output of `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256` with the checksum on the [release page](https://github.com/SevenJL/keyguard/releases/latest).
 
 ## Build from source
 

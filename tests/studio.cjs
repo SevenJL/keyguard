@@ -40,7 +40,11 @@ async function run(){
           case 'statistics':return [[tab,4]];
           case 'game_counts':return [['A',[[tab,1]]],['B',[[tab,3]]]];
           case 'verify_hook':return true;
-          case 'diagnose':return {path:'C:\\Games\\New.exe',full:true};
+          case 'diagnose':return {path:state.diagnostic||'C:\\Games\\New.exe',full:true};
+          case 'suspend_game':
+            state.resumed=a;
+            state.suspended=state.suspended.filter(name=>name!==a.name);
+            return state;
           case 'allow_once':state.pass=a.rule;state.once=a.enabled?10:0;return state;
           case 'startup':if(a)state.run=a.enabled?'current':'off';return state.run;
           case 'export_config':window.saved=JSON.parse(a.data);return true;
@@ -117,6 +121,14 @@ async function run(){
     await click('#powerBtn');
     await click('#studio');await click('[data-pane=health]');await click('#verify');
     await wait('#verified','已收到 F8');
+    await p.evaluate(()=>{mock.suspended=['A'];mock.diagnostic='C:\\Games\\A.exe';sync(mock);});
+    await click('#inspect');await wait('#why','本轮暂停 · A');
+    assert.match(await txt('#why'),/匹配配置 · A/);
+    await click('#resumeInspected');
+    await el('#resumeInspected').waitFor({state:'hidden'});
+    assert.deepEqual(await p.evaluate(()=>mock.resumed),{name:'A',paused:false});
+    assert.doesNotMatch(await txt('#why'),/本轮暂停/);
+    await p.evaluate(()=>{mock.diagnostic=null;});
     await click('#inspect');await wait('#why','未绑定');
     await click('#attach');await click('#saveGame');
     assert.equal(await p.evaluate(()=>current().paths.length),2);
@@ -167,6 +179,29 @@ async function run(){
       if(lang==='ja')await shot('japanese');
       await click('#powerBtn');
     }
+    // A proposed replacement must show changes to the target since the preview.
+    await p.evaluate(async()=>{
+      const next=structuredClone(config);
+      Object.assign(next.games[0],{selected:['1:9','0:20'],flex:['1:9'],double:['1:9'],hold:['0:20'],double_ms:333,hold_ms:999});
+      await commit(next,0);
+    });
+    await click('#studio');
+    await el('#template').selectOption('3');
+    await click('#batch');await click('#replace');
+    const firstPreview=await txt('#copyDiff');
+    for(const token of ['双击放行','长按放行','333 ms','999 ms'])assert.ok(firstPreview.includes(token),firstPreview);
+    await click('[data-pane=rulesPane]');
+    await click('#timingLabel');
+    await el('#exception').selectOption('5:9');
+    await click('#addException');
+    await p.waitForFunction(()=>!pending&&current().whitelist?.includes('5:9'));
+    await click('[data-pane=profiles]');
+    await wait('#copyDiff','− 白名单');
+    assert.match(await txt('#kitMsg'),/重新生成预览/);
+    assert.deepEqual(await p.evaluate(()=>current().whitelist),['5:9']);
+    await click('#confirmCopy');
+    await el('#kit').waitFor({state:'hidden'});
+    assert.deepEqual(await p.evaluate(()=>[current().whitelist??[],current().double_ms,current().hold_ms]),[[],333,999]);
     assert.deepEqual(errors,[]);
     console.log('Studio passed: history, search, migration, templates, undo, sharing, diagnostics, once, tray consent, delayed edits and four locales.');
   }finally{await b.close();}

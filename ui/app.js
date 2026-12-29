@@ -69,7 +69,10 @@ function wire(c, convert) {
       if(!Number.isInteger(n)||n<min||n>max)throw Error('Invalid backup');
       result[field]=n;
     }
-    if(result.whitelist?.some(id=>typeof id==='string'&&!validException(result,id)))throw Error('Invalid backup');
+    if(typeof result.whitelist?.[0]==='string'){
+      const allowed=exceptionIndex(result);
+      if(result.whitelist.some(id=>!allowed.has(id)))throw Error('Invalid backup');
+    }
     return result;
   };
   if(c.no_replay!==undefined&&typeof c.no_replay!=='boolean')throw Error('Invalid backup');
@@ -407,6 +410,7 @@ function customKey() {
   return {mods,key:Number($('key').value)};
 }
 function preview() {
+  testSerial++;
   $('testResult').textContent = '';
   const entry = customKey();
   const id = idOf(entry);

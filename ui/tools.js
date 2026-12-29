@@ -17,7 +17,17 @@ async function cancelRecording() {
   $('recordNote').textContent = local('已取消录入','Recording canceled','取得を中止しました');
   await invoke('cancel_capture').catch(()=>{});
 }
-$('custom').addEventListener('close',cancelRecording);
+function closeShortcutEditor(){
+  testSerial++;
+  if(recording)cancelRecording();
+  endRehearsal();
+}
+// Cancel immediately, even when the same dialog is reopened before the queued
+// close event is delivered. Keep close as a fallback for older WebView2 builds.
+$('custom').addEventListener('beforetoggle',event=>{
+  if(event.newState==='closed')closeShortcutEditor();
+});
+$('custom').addEventListener('close',()=>{if(!$('custom').open)closeShortcutEditor();});
 window.addEventListener('blur',cancelRecording);
 $('record').onclick = async () => {
   if (recording) return cancelRecording();
@@ -50,18 +60,28 @@ $('testPanel').onclick = () => {
 };
 $('tryRule').onclick = () => testCombination(customKey(),false);
 async function testCombination(entry,live) {
-  const serial=++testSerial;
+  const serial=++testSerial,profile=current(),version=revision;
+  const stillCurrent=()=>{
+    if(serial!==testSerial||!$('custom').open||version!==revision||profile!==current())return false;
+    if(!live)return idOf(customKey())===idOf(entry);
+    if(!rehearsalTimer)return false;
+    if(performance.now()>=rehearsalEnd||!document.hasFocus()){
+      endRehearsal();
+      return false;
+    }
+    return true;
+  };
   try {
-    const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(current()?.flex??[]).map(chord),whitelist:(current()?.whitelist??[]).map(chord)});
-    if (serial!==testSerial || !$('custom').open || (!live && idOf(customKey())!==idOf(entry))) return;
+    const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(profile?.flex??[]).map(chord),whitelist:(profile?.whitelist??[]).map(chord)});
+    if(!stillCurrent())return;
     const hit=outcome?.main??(outcome?.key?outcome:null);
     const result=outcome?.trigger?triggerNotice():
-      hit?tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ')+(outcome.unavailable?' · '+blockedNotice():modeSuffix(current(),idOf(hit))):
+      hit?tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ')+(outcome.unavailable?' · '+blockedNotice():modeSuffix(profile,idOf(hit))):
       tr('预计放行')+(outcome?.whitelisted?' · '+local('白名单','Exception','例外'):'');
     const actual=keysOf(idOf(entry)).join(' + ');
     $('testResult').textContent=[currentName(),!hit||idOf(hit)!==idOf(entry)?actual:'',outcome?.win?tr('Win 被拦截'):'',result].filter(Boolean).join(' · ');
     $('testResult').classList.toggle('hit',Boolean(hit||outcome?.win));
-  } catch { if(serial===testSerial)$('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
+  } catch { if(stillCurrent())$('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
 }
 
 async function setPause(seconds) {
@@ -116,7 +136,7 @@ $('report').onclick=()=>{
 $('statistics').onclose=()=>clearInterval(statsTimer);
 
 // Backups contain profiles only, never preferences, startup options or counters.
-function validateBackup(data) {
+function validateBackup(data,{allowDuplicateSources=false}={}) {
   function check(ok) { if (!ok) throw new Error('Invalid backup'); }
   check(['keyguard-1','keyguard-2'].includes(data?.format));
   const c=data.config;
@@ -143,10 +163,12 @@ function validateBackup(data) {
     }
   }
   const out=wire(c,rules);
+  if(!allowDuplicateSources&&duplicateSources(out.games).length)throw 'duplicateSource';
   for(const part of [out,...out.games]){
-    check(part.flex.every(id=>part.selected.includes(id)&&id!=='0:91'));
+    const selected=new Set(part.selected);
+    check(part.flex.every(id=>selected.has(id)&&id!=='0:91'));
     const modes=[...part.double??[],...part.hold??[]];
-    check(modes.length===new Set(modes).size && modes.every(id=>part.selected.includes(id)));
+    check(modes.length===new Set(modes).size && modes.every(id=>selected.has(id)));
   }
   return out;
 }
@@ -158,14 +180,17 @@ function clearImport() {
   configureRestoreScope(null);
   $('file').value='';
   $('importDetail').replaceChildren();
+  $('sourceResolution')?.remove();
 }
 function reportOption(text) { $('optionsMsg').textContent=text; }
 $('cancelImport').onclick=clearImport;
 $('options').onclose=clearImport;
 async function saveBackup(share){
   try {
-    const payload=share?{format:'keyguard-rules-1',selected:current().selected,flex:current().flex}:{format:'keyguard-2',config};
-    if (await invoke('export_config',{data:JSON.stringify(payload)})) reportOption(tr('配置已导出'));
+    const payload=share?{format:'keyguard-rules-1',selected:current().selected,flex:current().flex}:fullBackup(wire(config,ids=>ids));
+    const data=JSON.stringify(payload);
+    if(utf8Size(data)>backupLimit)throw 'backupTooLarge';
+    if (await invoke('export_config',{data})) reportOption(tr('配置已导出'));
   } catch (e) { reportOption(errorText(e)); }
 }
 $('export').onclick=()=>saveBackup(false);
@@ -227,6 +252,7 @@ async function stageBackup(source,undo=false,salvage=false){
   const serial=++importSerial;
   staged=null;
   configureRestoreScope(null);
+  $('sourceResolution')?.remove();
   $('importBox').hidden=true;
   reportOption('');
   try {
@@ -239,10 +265,31 @@ async function stageBackup(source,undo=false,salvage=false){
       data.config=copy;
       data.format='keyguard-2';
     }
-    const c=validateBackup(data);
+    if(serial!==importSerial||!$('options').open||active)return;
+    const c=validateBackup(data,{allowDuplicateSources:true});
+    const conflicts=duplicateSources(c.games);
+    if(conflicts.length){
+      resolveSources(c,conflicts,serial,corrected=>stageBackup({...data,config:corrected},undo,salvage));
+      return;
+    }
+    const oversized=fullBackupSize(encodeProfile(c))>backupLimit;
+    const allowSingle=!shared&&!needsRecovery&&!salvage&&c.games.length>0;
+    if(oversized&&!salvage&&!allowSingle)throw 'backupTooLarge';
     await invoke('validate_config',{config:nativeConfig(c)});
     if (!$('options').open || active || serial!==importSerial) return;
     const showAll=()=>{
+      // A legacy snapshot can exceed the current export limit. Its individual
+      // games are still recoverable when the resulting profile set fits.
+      if(oversized&&!salvage){
+        staged=null;
+        $('importDetail').replaceChildren();
+        $('importSummary').textContent=local('无法整份恢复。可选择单款游戏进行预览。','Full restore unavailable. Select one game to preview.','一括復元できません。ゲームを 1 つ選択してください。');
+        $('applyImport').hidden=true;
+        $('importBox').hidden=false;
+        reportOption(backupTooLarge());
+        $('importSummary').scrollIntoView({block:'nearest'});
+        return;
+      }
       const summary=shared?tr('替换当前规则')+' · '+currentName():
         (undo?tr('撤销上次修改'):tr('将替换现有配置。'))+' · '+
         tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length;
@@ -250,24 +297,27 @@ async function stageBackup(source,undo=false,salvage=false){
       const changes=needsRecovery?[]:importChanges(c,shared);
       const notes=[];
       if(salvage&&data.skipped.length)notes.push(tr('未恢复的游戏')+' · '+data.skipped.join(', '));
+      if(salvage&&oversized)notes.push(backupTooLarge());
       if(!shared){
         if(c.games_full)notes.push(tr('仅全屏'));
         if(c.no_replay)notes.push(profileFields.noReplay);
         for(const path of c.exclude)notes.push('− '+path);
       }
       renderBackup(c,shared?editing:0,{summary,parts,changes,notes});
+      staged.salvage=salvage;
     };
-    configureRestoreScope(!shared&&!needsRecovery&&!salvage&&c.games.length?c:null,showAll);
+    configureRestoreScope(allowSingle?c:null,showAll);
     showAll();
-  } catch {
+  } catch (error) {
     if(serial!==importSerial)return;
     clearImport();
+    if(error==='backupTooLarge'||error==='backupFileTooLarge'||error==='duplicateSource')return reportOption(errorText(error));
     reportOption(tr(salvage?'无法自动修复，请撤销、导入备份或预览默认规则。':'备份无效，请检查文件大小、路径或保留组合。'));
   }
 }
 $('file').onchange=()=>{
   const file=$('file').files[0];
-  if(file)stageBackup(file.size>1048576?null:file.text().then(JSON.parse));
+  if(file)stageBackup(file.size>backupLimit?Promise.reject('backupFileTooLarge'):file.text().then(JSON.parse));
 };
 $('undo').onclick=()=>{
   clearImport();
@@ -279,8 +329,8 @@ $('applyImport').onclick=()=>{
   if (!staged || active || pending) return;
   let saved;
   try {
-    saved=saveConfig(staged.c);
-  }catch{return reportOption(tr('保存失败，已保留原配置。'));}
+    saved=saveConfig(staged.c,{salvage:staged.salvage});
+  }catch(error){return reportOption(errorText(error));}
   needsRecovery=false;
   config=staged.c;
   changeEditor(staged.index);

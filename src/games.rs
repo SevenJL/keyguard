@@ -131,6 +131,7 @@ impl Config {
             return Err("badMode".into());
         }
         let mut names = BTreeSet::new();
+        let mut sources = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut exclusions = BTreeSet::new();
         check_paths(&self.exclude, &mut exclusions)?;
@@ -153,6 +154,13 @@ impl Config {
                 || !names.insert(game.name.trim().to_lowercase())
             {
                 return Err("invalidGame".into());
+            }
+            if game
+                .source_id
+                .as_deref()
+                .is_some_and(|id| !sources.insert(id))
+            {
+                return Err("duplicateSource".into());
             }
             check_paths(&game.paths, &mut seen)?;
             game.rules(self.no_replay)?;
@@ -503,6 +511,19 @@ mod tests {
         assert_eq!(restored.games[0].source_id.as_deref(), Some("steam:123"));
         cfg.games[0].source_id = Some("bad\nsource".into());
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn platform_source_must_be_unique_even_for_disabled_games() {
+        let mut c = config();
+        c.games[0].source_id = Some("steam:123".into());
+        c.games[1].source_id = Some("steam:123".into());
+        c.games[1].disabled = true;
+        assert_eq!(c.validate().unwrap_err(), "duplicateSource");
+        c.games[1].source_id = Some("gog:123".into());
+        assert!(c.validate().is_ok());
+        c.games[1].source_id = None;
+        assert!(c.validate().is_ok());
     }
 
     #[test]

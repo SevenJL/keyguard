@@ -115,6 +115,36 @@ async function run(){
     assert.equal(added.games.pop().name,'Gamma');
     assert.deepEqual(added,base);
 
+    const original=await read();
+    const duplicates=structuredClone(backup);
+    duplicates.config.games[3].source_id='steam:1';
+    await click('#settings');
+    await el('#file').setInputFiles({name:'legacy.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(duplicates))});
+    await el('#sourceResolution').waitFor();
+    assert.match(await el('#importSummary').innerText(),/同一来源 ID/);
+    assert.ok(await el('#applyImport').isHidden());
+    assert.ok(await el('#sourceResolution').isDisabled());
+    await el('#importDetail select').selectOption('0');
+    await click('#sourceResolution');
+    await el('#applyImport').waitFor();
+    assert.deepEqual(await page.evaluate(()=>staged.c.games.map(g=>g.source_id??null)),['steam:1',null,null,null]);
+    await select(0);
+    await click('#cancelImport');
+    assert.deepEqual(await read(),original);
+    await click('#options .dismiss');
+    await page.evaluate(data=>localStorage.setItem('keyguard.backups.v1',JSON.stringify([{at:Date.now(),value:JSON.stringify(data)}])),duplicates.config);
+    await click('#settings');
+    await click('#previewHistory');
+    await el('#importDetail select').selectOption('-1');
+    await click('#sourceResolution');
+    await el('#applyImport').waitFor();
+    const retained=await page.evaluate(()=>staged.c.games);
+    assert.deepEqual(retained.map(g=>g.paths),duplicates.config.games.map(g=>g.paths));
+    assert.ok(retained.every(g=>!g.source_id));
+    await click('#cancelImport');
+    assert.deepEqual(await read(),original);
+    await click('#options .dismiss');
+
     for(const [locale,title] of [['zh','配置对比'],['en','Compare profiles'],['ja','設定の比較'],['zh-TW','設定檔對比']]){
       await page.evaluate(l=>localStorage.setItem('keyguard.language',l),locale);
       await page.reload();
