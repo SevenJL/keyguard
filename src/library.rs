@@ -6,6 +6,10 @@ use std::{
     io::Read,
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
 };
 use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use winreg::{
@@ -83,19 +87,129 @@ fn relative(p: &Path) -> bool {
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
-fn executables(dir: &Path, budget: &mut usize) -> Vec<PathBuf> {
-    let mut queue = VecDeque::from([(dir.to_owned(), 0)]);
-    let mut found = Vec::new();
-    let mut left = 5000;
-    while let Some((base, depth)) = queue.pop_front() {
-        if *budget == 0 || left == 0 {
+#[derive(Default)]
+struct Progress {
+    request: u32,
+    cancelled: AtomicBool,
+    checked: AtomicUsize,
+}
+impl Progress {
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+static CURRENT: Mutex<Option<Arc<Progress>>> = Mutex::new(None);
+static SCANNER: Mutex<()> = Mutex::new(());
+
+#[tauri::command]
+pub fn discovery_progress(request: u32) -> usize {
+    CURRENT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|job| job.request == request)
+        .map_or(0, |job| job.checked.load(Ordering::Relaxed))
+}
+
+#[tauri::command]
+pub fn cancel_discovery(request: u32) {
+    if let Some(job) = CURRENT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|job| job.request == request)
+    {
+        job.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default, Serialize)]
+pub struct Report {
+    games: Vec<Entry>,
+    limited: usize,
+    unreadable: usize,
+    invalid: usize,
+    checked: usize,
+}
+
+fn manifests(dir: &Path, progress: &Progress, report: &mut Report) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        report.unreadable += 1;
+        return vec![];
+    };
+    let mut files = Vec::new();
+    for (i, entry) in entries.enumerate() {
+        if progress.cancelled() {
             break;
         }
-        for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        if i == 4096 {
+            report.limited += 1;
+            break;
+        }
+        match entry {
+            Ok(file) => files.push(file.path()),
+            Err(_) => report.unreadable += 1,
+        }
+    }
+    files.sort();
+    files
+}
+
+fn executables(
+    dir: &Path,
+    budget: &mut usize,
+    progress: &Progress,
+    report: &mut Report,
+) -> Vec<PathBuf> {
+    // Reserve the first part of the budget for common executable locations.
+    // A large folder of assets at the root must not hide Binaries/Win64.
+    let mut queue = VecDeque::new();
+    for hint in [
+        r"Binaries\Win64",
+        r"Binaries\Win32",
+        r"bin\x64",
+        r"bin\win64",
+        "Win64",
+        "bin",
+        "Binaries",
+    ] {
+        let path = dir.join(hint);
+        if safe_path(&path) && path.is_dir() {
+            queue.push_back((path, Path::new(hint).components().count()))
+        }
+    }
+    queue.push_back((dir.to_owned(), 0));
+    let mut visited = BTreeSet::new();
+    let mut found = Vec::new();
+    let mut left = 5000;
+    'walk: while let Some((base, depth)) = queue.pop_front() {
+        if progress.cancelled() {
+            break;
+        }
+        if !visited.insert(path_key(&base.to_string_lossy())) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&base) else {
+            report.unreadable += 1;
+            continue;
+        };
+        for entry in entries {
+            if progress.cancelled() {
+                break 'walk;
+            }
+            if left == 0 || *budget == 0 {
+                report.limited += 1;
+                break 'walk;
+            }
             *budget -= 1;
             left -= 1;
+            progress.checked.fetch_add(1, Ordering::Relaxed);
+            let Ok(entry) = entry else {
+                report.unreadable += 1;
+                continue;
+            };
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if ![
+            if [
                 "unins",
                 "setup",
                 "redist",
@@ -109,52 +223,105 @@ fn executables(dir: &Path, budget: &mut usize) -> Vec<PathBuf> {
             .iter()
             .any(|s| name.contains(s))
             {
-                if let Ok(m) = entry.metadata() {
-                    if m.file_attributes() & 0x400 == 0 {
-                        if m.is_dir() && depth < 4 {
-                            queue.push_back((entry.path(), depth + 1))
-                        } else if m.is_file() && name.ends_with(".exe") {
-                            found.push((
-                                !name.ends_with("-shipping.exe"),
-                                name.contains("launcher"),
-                                depth,
-                                std::cmp::Reverse(m.len()),
-                                entry.path(),
-                            ));
-                        }
-                    }
-                }
+                continue;
             }
-            if *budget == 0 || left == 0 {
-                break;
+            let Ok(m) = entry.metadata() else {
+                report.unreadable += 1;
+                continue;
+            };
+            if m.file_attributes() & 0x400 != 0 {
+                continue;
+            }
+            if m.is_dir() && depth < 4 {
+                queue.push_back((entry.path(), depth + 1))
+            } else if m.is_file() && name.ends_with(".exe") {
+                found.push((
+                    !name.ends_with("-shipping.exe"),
+                    name.contains("launcher"),
+                    depth,
+                    std::cmp::Reverse(m.len()),
+                    entry.path(),
+                ));
             }
         }
     }
     found.sort();
+    if found.len() > 12 {
+        report.limited += 1
+    }
     found.into_iter().take(12).map(|v| v.4).collect()
 }
 
-fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>) -> Vec<Entry> {
-    let mut games = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut budget = 150_000;
-    let mut add = |platform, name: &str, paths: Vec<PathBuf>| {
-        let paths: Vec<_> = paths
-            .into_iter()
-            .filter_map(|p| p.to_str().map(str::to_owned))
-            .filter(|p| seen.insert(path_key(p)))
-            .collect();
-        if !paths.is_empty() && !name.trim().is_empty() {
-            games.push(Entry {
-                platform,
-                name: name.chars().filter(|c| !c.is_control()).take(128).collect(),
-                paths,
-            })
+struct Install {
+    platform: &'static str,
+    name: String,
+    base: PathBuf,
+    launch: Option<PathBuf>,
+}
+
+fn epic_installs(dir: &Path, progress: &Progress, report: &mut Report) -> Vec<Install> {
+    let mut installs = Vec::new();
+    for file in manifests(dir, progress, report) {
+        if progress.cancelled() {
+            break;
         }
-    };
+        if !file
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("item"))
+        {
+            continue;
+        }
+        progress.checked.fetch_add(1, Ordering::Relaxed);
+        let Some(text) = read(&file) else {
+            report.unreadable += 1;
+            continue;
+        };
+        let Ok(e) = serde_json::from_str::<Epic>(&text) else {
+            report.invalid += 1;
+            continue;
+        };
+        if !relative(&e.launch_executable)
+            || e.install_location.parent().is_none()
+            || e.display_name.trim().is_empty()
+        {
+            report.invalid += 1;
+            continue;
+        }
+        if !safe_path(&e.install_location) {
+            report.unreadable += 1;
+            continue;
+        }
+        let mut path = e.install_location.clone();
+        for part in e.launch_executable.components() {
+            if let Component::Normal(name) = part {
+                path.push(name)
+            }
+        }
+        let launch = (path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+            && safe_path(&path)
+            && path.is_file())
+        .then_some(path);
+        installs.push(Install {
+            platform: "Epic",
+            name: e.display_name,
+            base: e.install_location,
+            launch,
+        });
+    }
+    installs
+}
+
+fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>, progress: &Progress) -> Report {
+    let mut report = Report::default();
+    let mut installs = Vec::new();
     let mut folders = BTreeSet::new();
     let mut scanned = BTreeSet::new();
     for root in roots {
+        if progress.cancelled() {
+            return report;
+        }
         let apps = root.join("steamapps");
         if !safe_path(&apps) {
             continue;
@@ -170,87 +337,128 @@ fn scan(roots: Vec<PathBuf>, epic: Option<PathBuf>) -> Vec<Entry> {
         }
         folders.insert(apps);
     }
-    for apps in folders.into_iter().take(64).filter(|p| safe_path(p)) {
+    if folders.len() > 64 {
+        report.limited += 1
+    }
+    for apps in folders.into_iter().take(64) {
+        if progress.cancelled() {
+            return report;
+        }
+        if !safe_path(&apps) {
+            report.unreadable += 1;
+            continue;
+        }
         if !scanned.insert(path_key(&apps.to_string_lossy())) {
             continue;
         }
-        for file in fs::read_dir(apps.as_path())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .take(4096)
-        {
-            if budget == 0 {
-                break;
+        for file in manifests(&apps, progress, &mut report) {
+            if progress.cancelled() {
+                return report;
             }
-            let filename = file.file_name().to_string_lossy().to_lowercase();
+            let filename = file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
             if !filename.starts_with("appmanifest_") || !filename.ends_with(".acf") {
                 continue;
             }
-            let Some(text) = read(&file.path()) else {
+            progress.checked.fetch_add(1, Ordering::Relaxed);
+            let Some(text) = read(&file) else {
+                report.unreadable += 1;
                 continue;
             };
-            let Some((_, name)) = pairs(&text).find(|v| v.0 == "name") else {
+            let field = |key: &str| pairs(&text).find(|v| v.0 == key).map(|v| v.1);
+            let (Some(name), Some(dir)) = (field("name"), field("installdir")) else {
+                report.invalid += 1;
                 continue;
             };
-            let Some((_, dir)) = pairs(&text).find(|v| v.0 == "installdir") else {
-                continue;
-            };
-            if !relative(Path::new(dir)) || dir.trim().is_empty() || dir == "." {
+            if !relative(Path::new(dir))
+                || dir.trim().is_empty()
+                || dir == "."
+                || name.trim().is_empty()
+            {
+                report.invalid += 1;
                 continue;
             }
             let base = apps.join("common").join(dir);
-            if safe_path(&base) {
-                add("Steam", name, executables(&base, &mut budget))
+            if !safe_path(&base) {
+                report.unreadable += 1;
+                continue;
             }
+            installs.push(Install {
+                platform: "Steam",
+                name: name.to_owned(),
+                base,
+                launch: None,
+            });
         }
     }
     if let Some(dir) = epic.filter(|p| safe_path(p)) {
-        for file in fs::read_dir(dir).into_iter().flatten().flatten().take(4096) {
-            if !file
-                .file_name()
-                .to_string_lossy()
-                .to_lowercase()
-                .ends_with(".item")
-            {
-                continue;
-            }
-            let Some(e) = read(&file.path()).and_then(|s| serde_json::from_str::<Epic>(&s).ok())
-            else {
-                continue;
-            };
-            if !relative(&e.launch_executable)
-                || !safe_path(&e.install_location)
-                || e.install_location.parent().is_none()
-            {
-                continue;
-            }
-            let mut launch = e.install_location.clone();
-            for part in e.launch_executable.components() {
-                if let Component::Normal(name) = part {
-                    launch.push(name)
-                }
-            }
-            let mut paths = Vec::new();
-            if launch
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
-                && safe_path(&launch)
-                && launch.is_file()
-            {
-                paths.push(launch)
-            }
-            paths.extend(executables(&e.install_location, &mut budget));
-            add("Epic", &e.display_name, paths)
+        installs.extend(epic_installs(&dir, progress, &mut report));
+    }
+
+    // Claim explicit launchers before any fallback search, independently of
+    // manifest order. Only the first manifest for a given launcher owns it.
+    let mut seen = BTreeSet::new();
+    installs.retain(|i| {
+        i.launch
+            .as_ref()
+            .is_none_or(|path| seen.insert(path_key(&path.to_string_lossy())))
+    });
+    let mut budget = 150_000;
+    let mut searched = BTreeSet::new();
+    for install in installs {
+        if progress.cancelled() {
+            break;
+        }
+        let mut paths: Vec<_> = install.launch.into_iter().collect();
+        if budget == 0 {
+            report.limited += 1
+        } else if searched.insert(path_key(&install.base.to_string_lossy())) {
+            let extra = executables(&install.base, &mut budget, progress, &mut report);
+            paths.extend(
+                extra
+                    .into_iter()
+                    .filter(|p| seen.insert(path_key(&p.to_string_lossy()))),
+            );
+        }
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter_map(|p| p.to_str().map(str::to_owned))
+            .collect();
+        if !paths.is_empty() {
+            report.games.push(Entry {
+                platform: install.platform,
+                name: install
+                    .name
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(128)
+                    .collect(),
+                paths,
+            })
         }
     }
-    games.sort_by_cached_key(|e| e.name.to_lowercase());
-    games
+    report.games.sort_by_cached_key(|e| e.name.to_lowercase());
+    report.checked = progress.checked.load(Ordering::Relaxed);
+    report
 }
 
 #[tauri::command]
-pub async fn discover_games() -> Result<Vec<Entry>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn discover_games(request: u32) -> Result<Report, String> {
+    let progress = Arc::new(Progress {
+        request,
+        ..Default::default()
+    });
+    if let Some(old) = CURRENT.lock().unwrap().replace(progress.clone()) {
+        old.cancelled.store(true, Ordering::Relaxed);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = SCANNER.lock().unwrap();
+        if progress.cancelled() {
+            return Report::default();
+        }
         let mut roots = Vec::new();
         for (hive, key, name) in [
             (HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
@@ -274,6 +482,7 @@ pub async fn discover_games() -> Result<Vec<Entry>, String> {
             roots,
             env::var_os("ProgramData")
                 .map(|d| PathBuf::from(d).join(r"Epic\EpicGamesLauncher\Data\Manifests")),
+            &progress,
         )
     })
     .await
@@ -283,6 +492,54 @@ pub async fn discover_games() -> Result<Vec<Entry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn epic_launchers_precede_all_directory_candidates() {
+        let root = env::temp_dir().join(format!("kg-shared-{}", std::process::id()));
+        let game = root.join("shared");
+        fs::create_dir_all(&game).unwrap();
+        for (first, second) in [("Alpha", "Beta"), ("Beta", "Alpha")] {
+            for (i, name) in [first, second].iter().enumerate() {
+                let exe = format!("{name}.exe");
+                fs::write(game.join(&exe), []).unwrap();
+                let item = serde_json::json!({"DisplayName":name,"InstallLocation":game,"LaunchExecutable":exe});
+                fs::write(root.join(format!("{i}.item")), item.to_string()).unwrap();
+            }
+            let report = scan(vec![], Some(root.clone()), &Progress::default());
+            assert_eq!(report.games.len(), 2);
+            for entry in report.games {
+                assert_eq!(entry.paths.len(), 1);
+                assert!(entry.paths[0].ends_with(&format!("{}.exe", entry.name)));
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn known_bin_survives_a_tight_budget_and_scan_can_stop() {
+        let root = env::temp_dir().join(format!("kg-budget-{}", std::process::id()));
+        let bin = root.join(r"Binaries\Win64");
+        fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("Demo.exe");
+        fs::write(&exe, []).unwrap();
+        for n in 0..8 {
+            fs::write(root.join(format!("asset{n}")), []).unwrap()
+        }
+        let mut report = Report::default();
+        let progress = Progress::default();
+        let mut budget = 2;
+        assert_eq!(
+            executables(&root, &mut budget, &progress, &mut report),
+            vec![exe]
+        );
+        assert_eq!(report.limited, 1);
+        assert_eq!(progress.checked.load(Ordering::Relaxed), 2);
+        progress.cancelled.store(true, Ordering::Relaxed);
+        let mut budget = 100;
+        assert!(executables(&root, &mut budget, &progress, &mut report).is_empty());
+        assert_eq!(budget, 100);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn discovers_secondary_steam_and_epic_and_skips_invalid_entries() {
         let base = env::temp_dir().join(format!("kg-lib-{}", std::process::id()));
@@ -308,7 +565,13 @@ mod tests {
         fs::write(base.join("empty.item"), "broken").unwrap();
         fs::write(base.join("game.item"),serde_json::json!({"DisplayName":"Epic Game","InstallLocation":apps,"LaunchExecutable":"game.exe"}).to_string()).unwrap();
         fs::write(apps.join("game.exe"), []).unwrap();
-        let found = scan(vec![base.clone(), base.clone()], Some(base.clone()));
+        let report = scan(
+            vec![base.clone(), base.clone()],
+            Some(base.clone()),
+            &Progress::default(),
+        );
+        assert_eq!(report.invalid, 1);
+        let found = report.games;
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].platform, "Epic");
         assert_eq!(found[1].paths.len(), 2);

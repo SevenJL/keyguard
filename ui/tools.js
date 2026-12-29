@@ -53,7 +53,9 @@ $('tryRule').onclick = async () => {
     const outcome=await invoke('test_rule',{chord:entry,selected:[...chosen].map(chord),flex:(current()?.flex??[]).map(chord)});
     if (serial!==testSerial || idOf(customKey())!==idOf(entry)) return;
     const hit=outcome?.main??(outcome?.key?outcome:null);
-    const result=hit ? tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ')+modeSuffix(current(),idOf(hit)) : tr('预计放行')+' · '+names[entry.key];
+    const result=outcome?.trigger?triggerNotice():
+      hit?tr('预计拦截')+' · '+keysOf(idOf(hit)).join(' + ')+(outcome.unavailable?' · '+blockedNotice():modeSuffix(current(),idOf(hit))):
+      tr('预计放行')+' · '+names[entry.key];
     $('testResult').textContent=[currentName(),outcome?.win?tr('Win 被拦截'):'',result].filter(Boolean).join(' · ');
     $('testResult').classList.toggle('hit',Boolean(hit||outcome?.win));
   } catch { $('testResult').textContent=local('无法测试此组合','Test unavailable','テスト失敗'); }
@@ -169,6 +171,44 @@ $('import').onclick=()=>{
   if (active) return reportOption(tr('请先解除保护再导入。'));
   $('file').click();
 };
+function importChanges(next,shared){
+  const changes=[];
+  const compare=(title,old,item)=>{
+    const rows=[];
+    const describe=(part,id)=>[keysOf(id).join('+'),tr(part.flex.includes(id)?'包含匹配':'精确匹配'),tr(modes[ruleMode(part,id)])].join(' · ');
+    const was=new Set(old.selected),now=new Set(item.selected);
+    for(const id of new Set([...was,...now])){
+      if(!now.has(id))rows.push('− '+describe(old,id));
+      else if(!was.has(id))rows.push('+ '+describe(item,id));
+      else if(ruleMode(old,id)!==ruleMode(item,id)||old.flex.includes(id)!==item.flex.includes(id)){
+        rows.push(describe(old,id)+' → '+describe(item,id));
+      }
+    }
+    if(!shared){
+      if(!!old.disabled!==!!item.disabled)rows.push(item.disabled?'▶ → ⏸':'⏸ → ▶');
+      for(const path of old.paths??[])if(!item.paths.includes(path))rows.push('− '+path);
+      for(const path of item.paths??[])if(!old.paths.includes(path))rows.push('+ '+path);
+    }
+    if(rows.length)changes.push(title,...rows);
+  };
+  if(shared)compare(currentName(),current(),current(next));
+  else{
+    const scope=c=>tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局');
+    if(scope(config)!==scope(next))changes.push(scope(config)+' → '+scope(next));
+    if(config.games_full!==next.games_full)changes.push((next.games_full?'+ ':'− ')+tr('仅全屏'));
+    for(const path of config.exclude)if(!next.exclude.includes(path))changes.push('− '+tr('全屏模式排除名单')+' · '+path);
+    for(const path of next.exclude)if(!config.exclude.includes(path))changes.push('+ '+tr('全屏模式排除名单')+' · '+path);
+    compare(tr('全局'),config,next);
+    const old=new Map(config.games.map(g=>[g.name,g]));
+    for(const game of next.games){
+      if(old.has(game.name))compare(game.name,old.get(game.name),game);
+      else changes.push('+ '+game.name);
+      old.delete(game.name);
+    }
+    for(const name of old.keys())changes.push('− '+name);
+  }
+  return changes;
+}
 async function stageBackup(source,undo=false,salvage=false){
   const serial=++importSerial;
   reportOption('');
@@ -191,6 +231,15 @@ async function stageBackup(source,undo=false,salvage=false){
       tr(c.automatic?'指定游戏':c.fullscreen?'全屏':'全局')+' · '+c.games.length;
     const parts=shared?[{...current(c),name:currentName(),paths:[]}]:[{...c,name:tr('全局'),paths:[]},...c.games];
     $('importDetail').replaceChildren();
+    $('importDetail').scrollTop=0;
+    if(!needsRecovery){
+      const changes=importChanges(c,shared);
+      if(changes.length){
+        const diff=document.createElement('div');
+        diff.textContent=[local('变更预览','Changes','変更点'),...changes].join('\n');
+        $('importDetail').append(diff,local('替换后的配置','Resulting profiles','置換後の設定'));
+      }
+    }
     if(salvage && data.skipped.length){
       $('importDetail').append(tr('未恢复的游戏')+' · '+data.skipped.join(', ')+'\n');
     }
@@ -221,8 +270,9 @@ $('undo').onclick=()=>{
 };
 $('applyImport').onclick=()=>{
   if (!staged || active || pending) return;
+  let saved;
   try {
-    saveConfig(staged.c);
+    saved=saveConfig(staged.c);
   }catch{return reportOption(tr('保存失败，已保留原配置。'));}
   needsRecovery=false;
   config=staged.c;
@@ -231,7 +281,7 @@ $('applyImport').onclick=()=>{
   switchTab('common');
   renderStatus();
   $('options').close();
-  notify(tr('已导入配置，保护保持关闭。'));
+  notify(saved?.warning??tr('已导入配置，保护保持关闭。'));
 };
 
 const scheme=matchMedia('(prefers-color-scheme: dark)');
@@ -254,7 +304,7 @@ $('language').onchange=()=>{
   location.reload();
 };
 invoke('language',{english:en,locale}).catch(()=>{});
-const consentKey=()=>JSON.stringify(wire(config,ids=>ids));
+const consentKey=()=>encodeProfile(config);
 function authorizedGames(){
   return !needsRecovery && localStorage.getItem(consentStorage)===consentKey();
 }

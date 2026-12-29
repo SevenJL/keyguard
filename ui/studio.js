@@ -242,8 +242,21 @@ async function setOnce(enabled){
 }
 $('allow').onclick=()=>{
   if(once)return setOnce(false);
-  const ids=config.automatic?[...new Set(config.games.filter(g=>!g.disabled).flatMap(g=>g.selected))]:[...chosen];
-  $('passRule').replaceChildren(new Option(tr('下一条命中的规则'),''),...ids.map(id=>new Option(keysOf(id).join(' + '),id)));
+  const profiles=config.automatic?config.games.filter(g=>!g.disabled):[config];
+  const ids=new Set(profiles.flatMap(g=>g.selected));
+  const options=[];
+  let limited=false;
+  for(const id of ids){
+    const owners=profiles.filter(g=>g.selected.includes(id));
+    const blocked=owners.filter(g=>modeUnavailable(g,id)).length;
+    const option=new Option(keysOf(id).join(' + ')+(blocked?' · '+local('受限','Limited','制限あり'):''),id);
+    option.disabled=blocked===owners.length;
+    limited||=blocked>0;
+    options.push(option);
+  }
+  $('passWarning').hidden=!limited;
+  $('passWarning').textContent=local('标记为受限的组合在单独拦截 Win 或使用同名放行热键的配置中不可放行。','Limited shortcuts cannot pass in profiles that block Win separately or use the same pass hotkey.','制限されたキーは Win 単体の遮断または許可キーと重複する設定では許可できません。');
+  $('passRule').replaceChildren(new Option(tr('下一条命中的规则'),''),...options);
   $('passBox').showModal();
 };
 $('arm').onclick=()=>{$('passBox').close();setOnce(true);};

@@ -23,6 +23,15 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 *预览使用示例配置和扫描数据。实际结果取决于 Windows 和正在运行的软件。*
 
+## [v0.5.1](https://github.com/SevenJL/keyguard/releases/tag/v0.5.1) 放行、游戏识别与备份修复
+
+- **快捷键放行**　同时拦截 Win 和 Win+D 时，指定放行 Win+D 不再单独传出 D。两次短按之间插入无关修饰键会取消双击。
+- **冲突排查**　「工具 → 放行与冲突」按主键归类，显示实际命中的规则。按键测试会提示放行热键的优先级，诊断页会显示长按发送失败的次数。
+- **游戏库**　优先搜索 Steam 常见程序目录，分别识别同一目录下的 Epic 游戏。扫描时可查看进度、取消任务和了解漏检原因。
+- **配置恢复**　自动备份写入失败时保留已有历史并提示。导入前可预览规则、路径和放行方式的变化。搜索支持「双击放行」「长按放行」「包含匹配」和「精确匹配」。
+
+升级时退出旧版后替换 EXE 即可，原有配置会保留。若更改了程序路径，请在「设置」中检查登录启动项。详见[更新记录](CHANGELOG.md)。
+
 ## [v0.5.0](https://github.com/SevenJL/keyguard/releases/tag/v0.5.0) 游戏库、按键放行和自动备份
 
 | 想做什么 | 在哪里设置 |
@@ -54,7 +63,7 @@ KeyGuard 是一款用 Rust 和 Tauri 2 编写的 Windows 快捷键防误触工�
 
 在 Windows x64 上，下载 [KeyGuard-windows-x64.exe](https://github.com/SevenJL/keyguard/releases/latest/download/KeyGuard-windows-x64.exe) 后直接运行，无需登录 GitHub 或解压。若系统缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，请先安装。
 
-**v0.5.0 使用维护者的临时自签名证书，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
+**v0.5.1 使用维护者的临时自签名证书和 DigiCert 时间戳，Windows 仍可能提示未知发布者。** 此版本未使用 SignPath Foundation 证书。请勿为了消除提示而安装信任根。按[验签步骤](CODE_SIGNING.md)核对签名和时间戳，并在下载目录中运行 `Get-FileHash .\KeyGuard-windows-x64.exe -Algorithm SHA256`，将结果与[发布页](https://github.com/SevenJL/keyguard/releases/latest)上的 SHA-256 值比对。
 
 ## 从源码构建
 

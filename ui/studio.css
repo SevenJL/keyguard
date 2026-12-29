@@ -9,6 +9,8 @@ dialog{max-height:92vh;overflow:auto;scrollbar-width:thin}
 #ruleModes select{margin:0 0 0 auto;width:145px;flex:none;height:32px}
 #candidates input{accent-color:#108362;flex:none;width:17px;height:17px}
 #candidates select{font-size:12px;text-overflow:ellipsis}
+#conflicts summary{cursor:pointer;color:var(--green);font-size:13px;line-height:1.6}
+#conflicts p,#conflicts summary{white-space:pre-line}
 #conflicts p{border-left:3px solid #108362;padding-left:10px;line-height:1.55;overflow-wrap:anywhere;user-select:text}
 #addFound:enabled{background:#108362;color:white}
 #kitNav button{padding-inline:0}

@@ -6,6 +6,11 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
+    inputs:
+      check_signpath:
+        description: Check SignPath configuration only (no signing or publishing)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
       version: ${{ steps.package.outputs.version }}
-    if: github.event_name != 'push' || !github.event.deleted
+    if: inputs.check_signpath != true && (github.event_name != 'push' || !github.event.deleted)
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -74,11 +79,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  signing-readiness:
+    # The maintainer signs and publishes v0.5.1 locally. Keep Windows checks
+    # and manual preflight available. Other tags still require SignPath.
+    if: >-
+      github.repository == 'SevenJL/keyguard' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.check_signpath) ||
+       (github.event_name == 'push' && github.ref_type == 'tag' &&
+        github.ref_name != 'v0.5.1' && !github.event.deleted))
+    runs-on: windows-latest
+    environment: signpath
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Check required settings without contacting SignPath
+        env:
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          TOKEN_PRESENT: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        run: |
+          $missing = @(
+            foreach ($key in 'SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG','SIGNPATH_SIGNING_POLICY_SLUG','SIGNPATH_ARTIFACT_CONFIGURATION_SLUG') {
+              if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) { $key }
+            }
+            if ($env:TOKEN_PRESENT -ne 'true') { 'SIGNPATH_API_TOKEN' }
+          )
+          if ($missing.Count) { throw "Missing $($missing -join ', '). See docs/signing.md" }
+          Write-Host 'Required SignPath settings are present. No signing request was submitted by this check.'
+
   sign:
-    needs: windows
-    # v0.5.0 is a one-time, manually self-signed release. Keep its build checks
-    # and skip both SignPath and the dependent publication job for this tag only.
-    if: github.repository == 'SevenJL/keyguard' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.5.0' && !github.event.deleted
+    needs: [windows, signing-readiness]
+    if: github.repository == 'SevenJL/keyguard' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: windows-latest
     environment: signpath
     timeout-minutes: 300
@@ -88,16 +121,6 @@ jobs:
     outputs:
       artifact-id: ${{ steps.verified.outputs.artifact-id }}
     steps:
-      - name: Check SignPath enrollment
-        env:
-          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          CONFIG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
-        run: |
-          if (!$env:ORG -or !$env:PROJECT -or !$env:POLICY -or !$env:CONFIG) {
-            throw 'SignPath is not configured. See docs/signing.md. No unsigned release will be published.'
-          }
       - name: Submit to SignPath and wait for maintainer approval
         id: signpath
         uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3

@@ -369,6 +369,13 @@ pub async fn running_apps() -> Vec<String> {
     let mut ids = BTreeSet::<u32>::new();
     unsafe {
         EnumWindows(Some(collect), std::ptr::addr_of_mut!(ids) as LPARAM);
+        // Some visible foreground windows do not appear in EnumWindows.
+        // Include the actual focused process, even if its title is empty.
+        if let Some(focus) = Focus::current() {
+            if focus.pid != std::process::id() && IsWindowVisible(focus.window as HWND) != 0 {
+                ids.insert(focus.pid);
+            }
+        }
     }
     let mut buf = vec![0u16; 32768];
     let mut paths: Vec<_> = ids

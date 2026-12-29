@@ -27,16 +27,36 @@ function loadConfig(){
   return checkedConfig(readStoredConfig());
 }
 
-// Record only successful writes. A failed setItem leaves its own key intact.
-// Restore in reverse order so the previous values fit even at the quota limit.
+// Stable property order for old profiles, snapshots and automatic-start consent.
+const encodeProfile=c=>JSON.stringify(wire(c,ids=>ids));
+const historyWarning=()=>local('配置已保存，但自动备份未写入。请导出完整配置。','Saved settings, but automatic backup failed. Export a full backup.','設定を保存しましたが自動バックアップに失敗しました。設定をエクスポートしてください。');
+
+// Keep previous values until the native update succeeds. Restore in reverse
+// order, so quota reclaimed from history is returned after restoring the main data.
 function saveConfig(next){
   const changes=[];
+  const before=needsRecovery?null:encodeProfile(config),after=encodeProfile(next);
+  if(before===after)return null;
+  let history;
+  try{history=loadSnapshots();}
+  catch{history=null;}
   function write(key,value){
     const previous=localStorage.getItem(key);
     if(previous===value)return;
     if(value===null)localStorage.removeItem(key);
     else localStorage.setItem(key,value);
     changes.push([key,previous]);
+  }
+  function required(key,value){
+    for(;;){
+      try{return write(key,value);}
+      catch(e){
+        // Never sacrifice the last recovery point just to make an edit fit.
+        if(e.name!=='QuotaExceededError'||!history||history.length<2)throw e;
+        history.pop();
+        write(snapKey,JSON.stringify(history));
+      }
+    }
   }
   function rollback(){
     while(changes.length){
@@ -46,35 +66,35 @@ function saveConfig(next){
     }
   }
   try{
-    const snapshots=loadSnapshots();
-    // Free space first. Rollback restores history last, after the larger new values are gone.
-    write(snapKey,null);
-    if(needsRecovery){
-      // Never replace a usable undo snapshot with invalid data or temporary defaults.
-      write(damagedKey,localStorage.getItem(storage)??localStorage.getItem(legacyKey));
-    }else{
-      write(undoKey,JSON.stringify(config));
-    }
-    write(storage,JSON.stringify(next));
     write(consentStorage,null);
-    if(!needsRecovery && JSON.stringify(config)!==JSON.stringify(next)){
-      const before=JSON.stringify(config);
-      snapshots.unshift({at:Date.now(),value:before});
+    if(needsRecovery){
+      required(damagedKey,localStorage.getItem(storage)??localStorage.getItem(legacyKey));
+    }else{
+      required(undoKey,before);
     }
-    const seen=new Set();
-    const recent=snapshots.filter(s=>!seen.has(s.value)&&seen.add(s.value)).slice(0,10);
-    while(recent.length){
-      try{
-        const encoded=JSON.stringify(recent);
-        if(encoded.length<=2000000){write(snapKey,encoded);break;}
-      }catch{ /* History is optional when storage is full. */ }
-      recent.pop();
-    }
-    return rollback;
+    required(storage,after);
   }catch{
     rollback();
     throw tr('保存失败，已保留原配置。');
   }
+  if(!needsRecovery){
+    const recent=history?[{at:Date.now(),value:before},...history.filter(s=>s.value!==before)].slice(0,10):[];
+    // A failed setItem leaves the previous history intact. Shrink only on quota errors.
+    while(recent.length){
+      const encoded=JSON.stringify(recent);
+      if(encoded.length<=2000000){
+        try{
+          write(snapKey,encoded);
+          cachedSnapshots={raw:encoded,list:recent};
+          return {rollback};
+        }
+        catch(e){if(e.name!=='QuotaExceededError')break;}
+      }
+      recent.pop();
+    }
+    return {rollback,warning:historyWarning()};
+  }
+  return {rollback};
 }
 
 function showRecovery(){

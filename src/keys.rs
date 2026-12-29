@@ -96,7 +96,7 @@ fn matching(mask: u64, mods: u8, visible: u8) -> Option<u8> {
     }
     (0u8..16)
         .filter(|&m| m & mods == m && extra & (1 << m) != 0)
-        .max_by_key(|m| m.count_ones())
+        .max_by_key(|m| (m.count_ones(), *m))
 }
 
 pub fn compile(chords: &[Chord]) -> Result<Rules, String> {
@@ -146,8 +146,21 @@ impl Keyboard {
             | (u8::from(d[91] || d[92]) * WIN)
     }
 
+    pub fn is_down(&self, key: u8) -> bool {
+        self.down[key as usize]
+    }
+
+    // A blocked modifier must never turn a shortcut exception into a bare key.
+    pub fn can_pass(&self, hit: Chord) -> bool {
+        hit.key == LWIN || !self.hidden_win()
+    }
+
     pub fn hidden_win(&self) -> bool {
         [LWIN, RWIN].iter().any(|k| self.suppressed[*k as usize])
+    }
+
+    pub fn trigger(&mut self, key: u8, configured: u8) -> bool {
+        key != 0 && key == configured && self.take_trigger(key)
     }
 
     pub fn take_trigger(&mut self, key: u8) -> bool {

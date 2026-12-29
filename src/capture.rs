@@ -16,14 +16,21 @@ use windows_sys::Win32::{
 pub struct Outcome {
     pub main: Option<Chord>,
     pub win: bool,
+    pub trigger: bool,
+    pub unavailable: bool,
 }
 
 #[tauri::command]
 pub fn test_rule(chord: Chord, selected: Vec<Chord>, flex: Vec<Chord>) -> Result<Outcome, String> {
-    simulate(chord, selected, flex)
+    simulate(chord, selected, flex, crate::native::pass_trigger())
 }
 
-fn simulate(chord: Chord, selected: Vec<Chord>, flex: Vec<Chord>) -> Result<Outcome, String> {
+fn simulate(
+    chord: Chord,
+    selected: Vec<Chord>,
+    flex: Vec<Chord>,
+    pass_key: u8,
+) -> Result<Outcome, String> {
     if !chord.allowed() {
         return Err("invalidRule".into());
     }
@@ -42,8 +49,13 @@ fn simulate(chord: Chord, selected: Vec<Chord>, flex: Vec<Chord>) -> Result<Outc
             }
         }
     }
-    kb.event(&rules, chord.key, false);
+    let trigger = kb.trigger(chord.key, pass_key);
+    if !trigger {
+        kb.event(&rules, chord.key, false);
+    }
     Ok(Outcome {
+        trigger,
+        unavailable: kb.hit.is_some_and(|hit| !kb.can_pass(hit)),
         main: kb.hit,
         win: win.is_some(),
     })
@@ -237,6 +249,40 @@ mod tests {
         assert!(!p.key(122, false));
         assert!(p.finished && p.result.is_none());
     }
+    #[test]
+    fn simulate_uses_pass_priority_and_hidden_win() {
+        let pass = Chord {
+            mods: CTRL | SHIFT,
+            key: 120,
+        };
+        let out = simulate(pass, vec![pass], vec![], 120).unwrap();
+        assert!(out.trigger && out.main.is_none());
+        let desktop = Chord {
+            mods: WIN,
+            key: b'D',
+        };
+        let out = simulate(
+            desktop,
+            vec![Chord { mods: 0, key: LWIN }, desktop],
+            vec![],
+            120,
+        )
+        .unwrap();
+        assert!(out.win && out.unavailable && out.main == Some(desktop));
+        let flex = vec![Chord { mods: ALT, key: 9 }, Chord { mods: CTRL, key: 9 }];
+        let out = simulate(
+            Chord {
+                mods: CTRL | ALT,
+                key: 9,
+            },
+            flex.clone(),
+            flex,
+            0,
+        )
+        .unwrap();
+        assert_eq!(out.main, Some(Chord { mods: CTRL, key: 9 }));
+    }
+
     #[test]
     fn picker_and_rule_simulation() {
         let mut p = Picker::new(0);

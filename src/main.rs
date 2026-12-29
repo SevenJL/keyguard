@@ -41,6 +41,7 @@ struct Guard {
 struct Status {
     active: bool,
     count: u64,
+    replay_failures: u64,
     game: Option<String>,
     config: Option<Config>,
     paused: u64,
@@ -55,6 +56,10 @@ impl Guard {
     fn status(&self, restore: bool) -> Status {
         Status {
             active: self.active(),
+            replay_failures: self
+                .worker
+                .as_ref()
+                .map_or(0, |w| w.controls.replay_failures.load(Ordering::Relaxed)),
             count: self
                 .worker
                 .as_ref()
@@ -553,6 +558,8 @@ fn main() {
             stop,
             scan,
             library::discover_games,
+            library::discovery_progress,
+            library::cancel_discovery,
             games::running_apps,
             games::browse_exe
         ])

@@ -123,6 +123,7 @@ function renderStatus() {
   $('state').textContent = !active ? tr('未开启') : paused ? tr('已暂停')+' '+paused+'s' : waiting ? tr(full?'等待全屏':'等待游戏') : tr('保护中');
   $('pauseBtn').hidden = !active;
   $('import').disabled=$('undo').disabled=active||pending||!ready;
+  syncRestoreButtons();
   $('settings').disabled=!ready||pending;
   $('studio').disabled=$('testPanel').disabled=!ready||pending||needsRecovery;
   $('salvage').disabled=$('resetConfig').disabled=active||pending||!ready;
@@ -220,18 +221,20 @@ function renderList() {
   for (const id of source) {
     const label = keysOf(id).join(' + ');
     const description = tr(library.get(id) || (found.has(id) || tab==='found' ? '未知功能' : '自定义组合'));
+    const item=current(), mode=modeSuffix(item,id);
+    const match=chosen.has(id)?tr(item.flex.includes(id)?'包含匹配':'精确匹配'):'';
     const origin = tr(tab==='found' ? (!found.has(id)?'已释放':before && !before.busy.has(id) && !before.uncertain.has(id)?'新增':'本机扫描') : presets.has(id) ? '常用预设' : library.has(id)?'知识库' : found.has(id) ? '本机扫描' : '手动添加');
     if ($('exact').checked && query) {
       const canonical=value=>asTokens(value).sort().join('|');
-      if(canonical(label)!==canonical(query) && normalize(description)!==filter) continue;
+      if(canonical(label)!==canonical(query) && ![description,mode.slice(3),match].some(text=>normalize(text)===filter)) continue;
     } else if (chordSearch) {
       const parts = asTokens(label);
       if (!tokens.every(t => parts.includes(t))) continue;
-    } else if (!normalize(label+' '+description+' '+origin).includes(filter)) continue;
+    } else if (!normalize(label+' '+description+mode+' '+match+' '+origin).includes(filter)) continue;
     const row = document.createElement('label');
     row.className = 'row grid';
     const desc = document.createElement('span');
-    desc.textContent = description+modeSuffix(current(),id);
+    desc.textContent = description+mode;
     const tag = document.createElement('span');
     tag.className = 'origin';
     tag.textContent = origin;
@@ -283,7 +286,14 @@ function switchTab(next) {
   $('list').scrollTop = 0;
 }
 
+let replayFailures=0;
 function sync(state) {
+  const failed=state.replay_failures??0;
+  if(failed>replayFailures)notify(local('长按放行发送失败，请查看工具中的诊断。','Hold input failed. See Tools → Diagnostics.','長押しの送信に失敗しました。診断を確認してください。'));
+  replayFailures=failed;
+  $('holdErrors').hidden=!failed;
+  $('holdErrors').textContent=local('本轮长按发送失败或不完整，次数 ','Failed or partial hold inputs this session · ','長押しの送信失敗または一部送信の回数 ')+failed+
+    local('。请检查应用权限，或改用双击放行。','. Check app permissions or use double tap.','。権限を確認するか二度押しを使ってください。');
   active = state.active;
   count = state.count;
   once=active?state.once||0:0;
@@ -296,10 +306,10 @@ async function commit(next, index, toggle=false) {
   revision++;
   renderStatus();
   for(const el of $('list').querySelectorAll('input,button')) el.disabled=true;
-  let rollback;
+  let saved;
   try {
     if (!toggle) await invoke('validate_config',{config:nativeConfig(next)});
-    if (!toggle && JSON.stringify(config)!==JSON.stringify(next)) rollback=saveConfig(next);
+    if (!toggle) saved=saveConfig(next);
     if (active && (toggle || !usable(next) || next.automatic !== config.automatic || next.fullscreen !== config.fullscreen)) {
       sync(await invoke('stop'));
       notify(tr('未开启')+' · '+count+local(' 次拦截',' blocked',' 回遮断'));
@@ -308,9 +318,13 @@ async function commit(next, index, toggle=false) {
     }
     config = next;
     changeEditor(index);
+    if(saved?.warning){
+      notify(saved.warning);
+      if($('kit').open)$('kitMsg').textContent=saved.warning;
+    }
     return true;
   } catch (err) {
-    if(rollback) rollback();
+    saved?.rollback();
     notify(errorText(err));
     return false;
   } finally {

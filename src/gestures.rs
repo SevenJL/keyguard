@@ -1,4 +1,4 @@
-use crate::keys::{Chord, Rules, LWIN};
+use crate::keys::{Chord, Rules, ALT, CTRL, LWIN, SHIFT, WIN};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Press {
@@ -18,8 +18,15 @@ pub enum Pending {
 
 impl Pending {
     pub fn interrupt(&mut self, key: u8) {
-        // Releasing and pressing Alt between two Alt+Tab taps is intentional.
-        if !matches!(self,Self::Released(..) if (160..=165).contains(&key)) {
+        // Only the original modifiers may be released and re-pressed between taps.
+        let modifier = match key {
+            160 | 161 => SHIFT,
+            162 | 163 => CTRL,
+            164 | 165 => ALT,
+            91 | 92 => WIN,
+            _ => 0,
+        };
+        if !matches!(self,Self::Released(p,_) if p.mods & modifier != 0) {
             *self = Self::None;
         }
     }
@@ -94,6 +101,33 @@ mod tests {
         g.interrupt(65);
         assert!(!g.start(&r, TAB, P, 40));
     }
+    #[test]
+    fn unrelated_modifiers_break_taps() {
+        let win = Chord { mods: 0, key: LWIN };
+        let rules = profile(&[win, TAB], &[], &[win, TAB], &[]).unwrap();
+        for (hit, p, key, allowed) in [
+            (
+                win,
+                Press {
+                    key: LWIN,
+                    mods: 0,
+                    ..P
+                },
+                160,
+                false,
+            ),
+            (TAB, P, 162, false),
+            (TAB, P, 164, true),
+        ] {
+            let mut g = Pending::None;
+            assert!(!g.start(&rules, hit, p, 0));
+            assert!(!g.release(p, 50));
+            g.interrupt(key);
+            g.interrupt(key);
+            assert_eq!(g.start(&rules, hit, p, 200), allowed);
+        }
+    }
+
     #[test]
     fn physical_repeat_cannot_complete_a_double_tap() {
         let win = Chord { key: LWIN, mods: 0 };

@@ -72,6 +72,7 @@ pub struct Controls {
 
     pub binding: RwLock<Option<Binding>>,
     pub count: AtomicU64,
+    pub replay_failures: AtomicU64,
     hits: Vec<AtomicU64>,
     started: Instant,
     resume_at: AtomicU64,
@@ -109,7 +110,10 @@ impl Controls {
             .saturating_sub(self.millis())
             .div_ceil(1000)
     }
-    fn consume(&self, c: Chord) -> bool {
+    fn consume(&self, c: Chord, kb: &Keyboard) -> bool {
+        if !kb.can_pass(c) {
+            return false;
+        }
         let value = self.once.load(Ordering::Acquire);
         let id = value & 0xffff;
         (value >> 16) > self.millis()
@@ -163,6 +167,9 @@ impl Controls {
     }
 }
 
+pub fn pass_trigger() -> u8 {
+    PASS_KEY.load(Ordering::Relaxed)
+}
 static PASS_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 #[tauri::command]
 pub fn pass_key(key: u8) -> Result<(), String> {
@@ -181,7 +188,7 @@ pub fn cancel_gestures() {
 const REPLAY: usize = 0x4b47484c;
 // Only replay the main key of a physical hold, with the original modifiers still held.
 // Never manufacture modifier presses or expose a general-purpose input command.
-unsafe fn release_hold(p: Press, extended: bool) {
+unsafe fn release_hold(p: Press, extended: bool) -> bool {
     // WH_KEYBOARD_LL runs before Windows updates the state of the key being released.
     let held = |k: i32| k != i32::from(p.key) && GetAsyncKeyState(k) < 0;
     let mods = u8::from(held(18))
@@ -192,7 +199,7 @@ unsafe fn release_hold(p: Press, extended: bool) {
         || GENERATION.load(Ordering::Relaxed) != p.generation
         || GetForegroundWindow() as usize != p.window
     {
-        return;
+        return true; // Cancelled before submission, no input failure.
     }
     let input = |extra| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -207,8 +214,13 @@ unsafe fn release_hold(p: Press, extended: bool) {
     };
     let events = [input(0), input(KEYEVENTF_KEYUP)];
     let size = std::mem::size_of::<INPUT>() as i32;
-    if SendInput(2, events.as_ptr(), size) == 1 {
-        SendInput(1, &events[1], size);
+    match SendInput(2, events.as_ptr(), size) {
+        2 => true,
+        1 => {
+            SendInput(1, &events[1], size);
+            false
+        }
+        _ => false,
     }
 }
 
@@ -258,12 +270,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     .as_deref()
                     .and_then(Option::as_ref)
                     .filter(|b| s.controls.remaining() == 0 && b.applies(Focus::current));
-                if active.is_some()
-                    && !up
-                    && key != 0
-                    && key == PASS_KEY.load(Ordering::Relaxed)
-                    && s.keyboard.take_trigger(key)
-                {
+                if active.is_some() && !up && s.keyboard.trigger(key, pass_trigger()) {
                     s.controls.arm(s.controls.once_remaining() == 0, None);
                     return true;
                 }
@@ -271,6 +278,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if !eligible {
                     s.pending = Pending::None
                 }
+                let repeat = !up && s.keyboard.is_down(key);
                 let mods = s.keyboard.modifiers();
                 let press = |mods| Press {
                     key,
@@ -282,9 +290,8 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 match s.keyboard.event(rules, key, up) {
                     Action::Block => {
                         if let Some(hit) = s.keyboard.hit {
-                            let once = s.controls.consume(hit);
-                            let can_gesture =
-                                eligible && (hit.key == keys::LWIN || !s.keyboard.hidden_win());
+                            let once = eligible && s.controls.consume(hit, &s.keyboard);
+                            let can_gesture = eligible && s.keyboard.can_pass(hit);
                             let double = if !once && can_gesture {
                                 s.pending.start(rules, hit, press(mods), data.time)
                             } else {
@@ -307,13 +314,15 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         if up && !matches!(s.pending, Pending::None) {
                             let p = press(s.keyboard.modifiers());
                             if s.pending.release(p, data.time) {
-                                replay = Some(p)
+                                replay = Some((p, Arc::clone(&s.controls)))
                             }
                         }
                         true
                     }
                     Action::Pass => {
-                        s.pending.interrupt(key);
+                        if !repeat {
+                            s.pending.interrupt(key);
+                        }
                         false
                     }
                     Action::Stop => {
@@ -322,8 +331,10 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                 }
             });
-            if let Some(p) = replay {
-                release_hold(p, data.flags & LLKHF_EXTENDED != 0);
+            if let Some((p, controls)) = replay {
+                if !release_hold(p, data.flags & LLKHF_EXTENDED != 0) {
+                    controls.replay_failures.fetch_add(1, Ordering::Relaxed);
+                }
             }
             if block {
                 return 1;
@@ -344,6 +355,7 @@ impl Worker {
         let controls = Arc::new(Controls {
             binding: RwLock::new(binding),
             count: AtomicU64::new(0),
+            replay_failures: AtomicU64::new(0),
             hits: counters(),
             groups: Default::default(),
             once: AtomicU64::new(0),
@@ -476,16 +488,16 @@ mod tests {
         let mut kb = Keyboard::new([false; 256]);
         let r = keys::compile(&[tab]).unwrap();
         c.arm(true, Some(tab));
-        assert!(!c.consume(Chord { mods: 1, key: 115 }));
+        assert!(!c.consume(Chord { mods: 1, key: 115 }, &kb));
         kb.event(&r, 164, false);
         assert_eq!(kb.event(&r, 9, false), Action::Block);
-        assert!(c.consume(tab));
+        assert!(c.consume(tab, &kb));
         kb.allow_press(9);
         assert_eq!(kb.event(&r, 9, true), Action::Pass);
-        assert!(!c.consume(tab));
+        assert!(!c.consume(tab, &kb));
         c.arm(true, None);
         c.pause(10);
-        assert!(!c.consume(tab));
+        assert!(!c.consume(tab, &kb));
         c.group("A")[265].fetch_add(1, Ordering::Relaxed);
         c.group("B");
         assert_eq!(
@@ -493,6 +505,35 @@ mod tests {
             vec![("A".into(), vec![(tab, 1)]), ("B".into(), vec![])]
         );
         w.stop().unwrap();
+    }
+
+    #[test]
+    fn hidden_win_never_consumes_or_splits_a_pass() {
+        let win = Chord {
+            mods: 0,
+            key: keys::LWIN,
+        };
+        let desktop = Chord {
+            mods: keys::WIN,
+            key: b'D',
+        };
+        let rules = keys::compile(&[win, desktop]).unwrap();
+        let worker = Worker::start(None).unwrap();
+        let controls = &worker.controls;
+        for side in [keys::LWIN, keys::RWIN] {
+            for target in [None, Some(desktop)] {
+                let mut kb = Keyboard::new([false; 256]);
+                assert_eq!(kb.event(&rules, side, false), Action::Block);
+                controls.arm(true, target);
+                assert_eq!(kb.event(&rules, b'D', false), Action::Block);
+                assert!(!controls.consume(kb.hit.unwrap(), &kb));
+                assert!(controls.once_remaining() > 0);
+                assert_eq!(kb.event(&rules, b'D', true), Action::Repeat);
+                assert_eq!(kb.event(&rules, side, true), Action::Repeat);
+                assert!(controls.consume(desktop, &kb));
+            }
+        }
+        worker.stop().unwrap();
     }
 
     #[test]

@@ -1,24 +1,51 @@
 'use strict';
 
 const snapKey='keyguard.backups.v1';
+// A single source of history state. Cache only the latest verified encoding;
+// an external write invalidates it, and rollback automatically reloads it.
+let cachedSnapshots;
 function loadSnapshots(){
-  try{
-    const list=JSON.parse(localStorage.getItem(snapKey));
-    return list.filter(s=>Number.isFinite(s?.at)&&typeof s.value==='string').slice(0,10);
-  }catch{return [];}
+  const raw=localStorage.getItem(snapKey);
+  if(cachedSnapshots?.raw===raw)return cachedSnapshots.list.slice();
+  const records=JSON.parse(raw??'[]');
+  if(!Array.isArray(records))throw Error('Invalid backup');
+  const list=[],seen=new Set();
+  for(const record of records){
+    if(!Number.isFinite(record?.at)||typeof record.value!=='string')continue;
+    let value;
+    try{value=encodeProfile(validateBackup(fullBackup(JSON.parse(record.value))));}
+    catch{continue;}
+    if(!seen.has(value))list.push({at:record.at,value});
+    seen.add(value);
+    if(list.length===10)break;
+  }
+  cachedSnapshots={raw,list};
+  return list.slice();
+}
+function syncRestoreButtons(){
+  const busy=active||pending||!ready;
+  $('previewHistory').disabled=busy||$('backupList').disabled;
+  $('applyImport').disabled=busy;
 }
 function showSnapshots(){
-  const snapshots=loadSnapshots();
+  let snapshots=[],damaged=false;
+  try{snapshots=loadSnapshots();}
+  catch{
+    damaged=true;
+    reportOption(local('备份列表无法读取，请先导出当前配置。','Backup history is unreadable. Export current profiles first.','履歴を読み取れません。先に設定をエクスポートしてください。'));
+  }
   $('backupList').replaceChildren(...snapshots.map(({at},i)=>
     new Option('#'+(i+1)+' · '+new Date(at).toLocaleString(),i)));
   if(!snapshots.length)$('backupList').add(new Option(local('暂无备份','No backups','バックアップなし')));
-  $('previewHistory').disabled=active||!snapshots.length;
-  $('clearHistory').disabled=$('backupList').disabled=!snapshots.length;
+  $('backupList').disabled=!snapshots.length;
+  $('clearHistory').disabled=!damaged&&!snapshots.length;
+  syncRestoreButtons();
   $('clearHistory').textContent=tr('清空自动备份');
   $('clearHistory').onclick=()=>{
     $('clearHistory').textContent=local('再次点击确认清空','Click again to clear','再度押して消去');
     $('clearHistory').onclick=()=>{
       localStorage.removeItem(snapKey);
+      cachedSnapshots=undefined;
       clearImport();
       showSnapshots();
     };
@@ -46,34 +73,55 @@ function pruneModes(item){
   }
 }
 
+const triggerNotice=()=>local('优先触发放行一次，再按取消','Triggers Allow once first. Press again to cancel.','一回許可が優先され、再度押すと解除します。');
+const blockedNotice=()=>local('Win 已单独拦截，组合放行不可用','Win is blocked separately. This shortcut cannot pass.','Win 単体が遮断中のため、この組み合わせは許可できません。');
+function modeUnavailable(item,id){
+  const {mods,key}=chord(id);
+  if(mods===6&&key===Number($('passKey').value))return triggerNotice();
+  return (mods&8)&&item.selected.includes('0:91')?blockedNotice():'';
+}
+
 function analyze(item){
-  const messages=[],byKey=new Map(),inclusive=new Set(item.flex);
+  const messages=[],byKey=new Map(),inclusive=new Set(item.flex),hidden=[];
   const label=id=>keysOf(id).join('+');
   const pass=Number($('passKey').value);
   const win=item.selected.includes('0:91');
   for(const id of item.selected){
     const {key,mods}=chord(id);
-    const accepts=m=>m===mods||(inclusive.has(id)&&(m&mods)===mods);
-    if(key===pass&&accepts(6)){
-      messages.push((mods===6?'':label(id)+' · ')+label('6:'+pass)+' '+local('优先触发放行一次，请在设置中更换放行键。','triggers one-time pass first. Change its shortcut in Settings.','は一回許可が優先です。設定で変更できます。'));
-    }
-    if(win&&(mods&8))messages.push(label(id)+' · '+local('Win 键已单独拦截，要放行此组合请先取消单独拦截。','Win is blocked separately. Uncheck Win to allow this shortcut.','Win 単体が遮断中です。許可するには単体の遮断を解除してください。'));
-    const others=byKey.get(key)??[];
-    for(const other of others){
-      const both=mods|other.mods;
-      if(accepts(both)&&other.accepts(both)&&!invalid({key,mods:both})){
-        messages.push(label(id)+' / '+label(other.id)+' · '+local('匹配重叠，精确规则优先。可改用精确匹配。','Overlap. Exact rules take priority. Consider exact matching.','重複しています。完全一致を優先します。完全一致に変更できます。'));
+    if(win&&(mods&8))hidden.push(label(id));
+    const rules=byKey.get(key)??[];
+    rules.push({id,mods,bits:mods.toString(2).replaceAll('0','').length,flex:inclusive.has(id)});
+    byKey.set(key,rules);
+  }
+  if(hidden.length)messages.push(blockedNotice()+' · '+hidden.join(', '));
+  const busy=[];
+  // Match keys::matching: exact, most modifiers, larger mask for a tie.
+  // Enumerate each possible chord once instead of generating pairs of rules.
+  for(const [key,rules] of byKey){
+    rules.sort((a,b)=>b.bits-a.bits||b.mods-a.mods);
+    const examples=[];
+    for(let mods=0;mods<16;mods++){
+      if(invalid({mods,key}))continue;
+      const visible=win?mods&~8:mods;
+      const matches=rules.filter(r=>mods===r.mods||visible===r.mods||(r.flex&&(mods&r.mods)===r.mods));
+      if(!matches.length)continue;
+      const id=mods+':'+key;
+      if(found.has(id))busy.push(label(id));
+      if(key===pass&&mods===6){
+        messages.push(label(id)+' · '+triggerNotice());
+        continue;
       }
+      if(matches.length<2)continue;
+      const winner=(matches.find(r=>r.mods===mods)??matches.find(r=>r.mods===visible)??matches[0]).id;
+      examples.push(label(id)+' → '+label(winner)+' · '+((mods&8)&&win?blockedNotice():tr(modes[ruleMode(item,winner)])));
     }
-    others.push({id,mods,accepts});
-    byKey.set(key,others);
+    if(examples.length){
+      const hint=local('匹配重叠，实际命中','Overlap, winning rule','重複、適用ルール');
+      messages.push({summary:names[key]+' · '+hint+' · '+examples.length+'\n'+examples[0],rest:examples.slice(1)});
+    }
   }
   if(!messages.length)messages.push(local('未发现当前配置内的规则冲突。','No conflicts in this profile.','この設定に競合はありません。'));
-  const busy=[...found].filter(id=>{
-    const {key,mods}=chord(id);
-    return byKey.get(key)?.some(rule=>rule.accepts(mods));
-  });
-  if(busy.length)messages.push(local('本机扫描显示已占用，可能包含系统保留项','In use at last scan, including possible system reservations','前回の検索で使用中、システム予約を含む可能性あり')+' · '+busy.map(label).join(', '));
+  if(busy.length)messages.push(local('本机扫描显示已占用，可能包含系统保留项','In use at last scan, including possible system reservations','前回の検索で使用中、システム予約を含む可能性あり')+' · '+busy.join(', '));
   return messages;
 }
 
@@ -85,6 +133,12 @@ function renderRules(){
     const row=document.createElement('label'),select=document.createElement('select');
     select.append(...Object.entries(modes).map(([value,name])=>new Option(tr(name),value)));
     select.value=ruleMode(item,id);
+    const reason=modeUnavailable(item,id);
+    if(reason){
+      select.title=reason;
+      for(const option of select.options)option.disabled=option.value!=='block';
+      select.disabled=select.value==='block';
+    }
     select.dataset.rule=id;
     select.onchange=async()=>{
       if(pending)return renderRules();
@@ -104,14 +158,25 @@ function renderRules(){
   if(!item.selected.length)rows.textContent=local('请先选择快捷键','Select shortcuts first','先にキーを選択してください');
   $('conflicts').replaceChildren(...analyze(item).map(message=>{
     const line=document.createElement('p');
-    line.textContent=message;
-    return line;
+    line.textContent=message.summary??message;
+    if(!message.rest?.length)return line;
+    const group=document.createElement('details'),title=document.createElement('summary');
+    title.textContent=message.summary;
+    line.textContent=message.rest.join('\n');
+    group.append(title,line);
+    return group;
   }));
 }
 
-let discoveryId=0;
+let discoveryId=Date.now()>>>0, discoveryTimer;
 function resetDiscovery(){
-  discoveryId++;
+  if(discoveryTimer!==undefined){
+    clearInterval(discoveryTimer);
+    discoveryTimer=undefined;
+    invoke('cancel_discovery',{request:discoveryId}).catch(()=>{});
+  }
+  discoveryId=(discoveryId+1)>>>0;
+  $('cancelDiscovery').hidden=true;
   $('findGames').disabled=false;
   $('addFound').disabled=true;
   $('discoveryStatus').textContent='';
@@ -128,14 +193,39 @@ function uniqueTitle(name,used){
     }
   }
 }
+$('cancelDiscovery').onclick=()=>{
+  resetDiscovery();
+  $('discoveryStatus').textContent=local('已取消扫描','Scan cancelled','検索を中止しました');
+};
+const progressText=n=>local('已检查','Checked','確認済み')+' · '+n;
+function discoverySummary(report){
+  return [
+    report.checked&&progressText(report.checked),
+    report.limited&&local('扫描达到上限','Scan limits reached','検索上限に到達')+' × '+report.limited,
+    report.unreadable&&local('无法读取路径或文件','Unreadable paths or files','読み取り不可')+' × '+report.unreadable,
+    report.invalid&&local('无效清单','Invalid manifests','無効なマニフェスト')+' × '+report.invalid
+  ].filter(Boolean);
+}
 $('findGames').onclick=async()=>{
   resetDiscovery();
   const serial=discoveryId;
   $('findGames').disabled=true;
   $('discoveryStatus').textContent=local('正在读取安装清单…','Reading manifests…','インストール情報を確認中…');
+  $('cancelDiscovery').hidden=false;
+  let reading=false;
+  discoveryTimer=setInterval(async()=>{
+    if(reading)return;
+    reading=true;
+    try{
+      const n=await invoke('discovery_progress',{request:serial});
+      if(serial===discoveryId&&discoveryTimer!==undefined)$('discoveryStatus').textContent=progressText(n);
+    }catch{ /* The final report still contains totals. */ }
+    finally{reading=false;}
+  },300);
   try{
-    const games=await invoke('discover_games');
+    const report=await invoke('discover_games',{request:serial});
     if(serial!==discoveryId)return;
+    const games=report.games;
     const taken=new Set(config.games.flatMap(g=>g.paths.map(pathKey)));
     const choices=[];
     const picked=()=>choices.filter(item=>item.check.checked);
@@ -156,8 +246,9 @@ $('findGames').onclick=async()=>{
       $('candidates').append(row);
       choices.push({check,select,name:game.name});
     }
-    $('discoveryStatus').textContent=choices.length?local('可添加','Available','追加可能')+' · '+choices.length:
+    const summary=choices.length?local('可添加','Available','追加可能')+' · '+choices.length:
       local('未发现新游戏，可通过添加游戏手动选择 EXE。','No new games. Use Add game to select an EXE.','新しいゲームなし。ゲーム追加から EXE を選択できます。');
+    $('discoveryStatus').textContent=[summary,...discoverySummary(report)].join(' / ');
     $('addFound').onclick=async()=>{
       if(active)return $('kitMsg').textContent=local('请先解除保护再添加游戏。','Stop protection before adding games.','追加前に保護を停止してください。');
       if(pending||!picked().length)return;
@@ -174,7 +265,12 @@ $('findGames').onclick=async()=>{
   }catch(e){
     if(serial===discoveryId)$('discoveryStatus').textContent=errorText(e);
   }finally{
-    if(serial===discoveryId)$('findGames').disabled=false;
+    if(serial===discoveryId){
+      clearInterval(discoveryTimer);
+      discoveryTimer=undefined;
+      $('cancelDiscovery').hidden=true;
+      $('findGames').disabled=false;
+    }
   }
 };
 $('kit').addEventListener('close',resetDiscovery);

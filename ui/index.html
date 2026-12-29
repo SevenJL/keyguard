@@ -113,7 +113,7 @@
     <section id="discover" hidden>
       <h3>Steam · Epic Games</h3>
       <p>仅读取本地安装信息。请核对主程序，添加后切换到指定游戏模式，沿用全局规则，不复制放行方式。</p>
-      <button id="findGames">扫描游戏库</button>
+      <button id="findGames">扫描游戏库</button> <button id="cancelDiscovery" hidden>取消</button>
       <p id="discoveryStatus" role="status"></p>
       <div id="candidates"></div>
       <div class="buttons"><button id="addFound" disabled>添加所选游戏</button></div>
@@ -142,12 +142,14 @@
       <p>开启保护后点击自检，再在此窗口按 F8。仅验证本次键盘钩子响应。</p>
       <div class="backup"><button id="verify">开始自检</button><button id="restart">重新启用保护</button></div>
       <p id="verified" role="status"></p>
+      <p id="holdErrors" hidden role="status"></p>
     </section>
     <p id="kitMsg" role="status"></p>
   </dialog>
   <dialog id="passBox">
     <div class="heading"><h2>放行一次</h2><button class="quiet dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
     <p>10 秒内仅放行一次匹配的规则，随后自动恢复。禁用 Win 时需单独放行 Win。</p>
+    <p id="passWarning" hidden></p>
     <select id="passRule" aria-label="放行规则"></select>
     <div class="buttons"><button id="arm">确认放行</button></div>
   </dialog>

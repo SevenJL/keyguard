@@ -2,7 +2,7 @@
 
 [KeyGuard](https://github.com/SevenJL/keyguard) · [Downloads](https://github.com/SevenJL/keyguard/releases/latest) · [Privacy policy](PRIVACY.md) · [Security reporting](SECURITY.md)
 
-**Status.** Releases through v0.4.0 are unsigned. The maintainer signed [v0.4.1](https://github.com/SevenJL/keyguard/releases/tag/v0.4.1) and [v0.5.0](https://github.com/SevenJL/keyguard/releases/tag/v0.5.0) locally using a temporary self-signed certificate. Windows does not trust it by default. SignPath Foundation did not sign either release. Both tags run the Windows build and tests with manual publication. The following automation controls apply to subsequent SignPath releases.
+**Status.** Releases through v0.4.0 are unsigned. The maintainer signed [v0.4.1](https://github.com/SevenJL/keyguard/releases/tag/v0.4.1), [v0.5.0](https://github.com/SevenJL/keyguard/releases/tag/v0.5.0) and [v0.5.1](https://github.com/SevenJL/keyguard/releases/tag/v0.5.1) locally using a temporary self-signed certificate. Windows does not trust it by default. SignPath Foundation did not sign these releases. All three tags run the Windows build and tests with manual publication. The following automation controls apply to subsequent SignPath releases.
 
 ## Signing provider and scope
 
@@ -41,7 +41,7 @@ Get-FileHash -LiteralPath $file -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-For v0.4.1 and v0.5.0, expect the signer `SevenJL KeyGuard (Self-Signed)`, a DigiCert timestamp and the certificate SHA-256 fingerprint below. The chain may report an untrusted root. Do not install the certificate as a trusted root. Self-signing does not independently establish publisher identity.
+For v0.4.1, v0.5.0 and v0.5.1, expect the signer `SevenJL KeyGuard (Self-Signed)`, a DigiCert timestamp and the certificate SHA-256 fingerprint below. The chain may report an untrusted root. Do not install the certificate as a trusted root. Self-signing does not independently establish publisher identity.
 
 ```powershell
 $signature.SignerCertificate.GetCertHashString('SHA256') # PowerShell 7
@@ -52,4 +52,4 @@ For a release advertised as signed by the Foundation, expect `Valid`, `Authentic
 
 ## 中文说明
 
-v0.4.0 及以前的版本未签名。v0.4.1 和 v0.5.0 由维护者使用自签名证书手动发布，Windows 可能提示根证书不受信任。请核对上方证书指纹、DigiCert 时间戳和发布页的 EXE 校验值，不要安装根证书来消除提示。后续采用基金会签名的版本需要维护者逐次审批。若校验值不符，请勿运行，并通过[安全反馈渠道](SECURITY.md)联系维护者。
+v0.4.0 及以前的版本未签名。v0.4.1、v0.5.0 和 v0.5.1 由维护者使用自签名证书手动发布，Windows 可能提示根证书不受信任。请核对上方证书指纹、DigiCert 时间戳和发布页的 EXE 校验值，不要安装根证书来消除提示。后续采用基金会签名的版本需要维护者逐次审批。若校验值不符，请勿运行，并通过[安全反馈渠道](SECURITY.md)联系维护者。
